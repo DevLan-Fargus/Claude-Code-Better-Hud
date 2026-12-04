@@ -63,7 +63,7 @@ Il faut Claude Code avec les mods activés : le terminal, l'app de bureau et l'e
 À l'invite d'une session Claude Code dans le terminal :
 
 ```
-/plugin install better-hud --marketplace DevLan-Fargus/better-hud
+/plugin install better-hud --marketplace DevLan-Fargus/Claude-Code-Better-Hud
 ```
 
 Répondez `y` pour ajouter la marketplace, puis choisissez la portée (vous seul, ou le projet).
@@ -71,10 +71,10 @@ Répondez `y` pour ajouter la marketplace, puis choisissez la portée (vous seul
 Depuis un shell :
 
 ```
-claude plugin install better-hud --marketplace DevLan-Fargus/better-hud
+claude plugin install better-hud --marketplace DevLan-Fargus/Claude-Code-Better-Hud
 ```
 
-Dans l'app de bureau, où `/plugin` ne fonctionne pas : cliquez sur **+** à côté de la zone de saisie, puis **Plugins**, **Add marketplace** avec `DevLan-Fargus/better-hud`, puis **Add plugin**.
+Dans l'app de bureau, où `/plugin` ne fonctionne pas : cliquez sur **+** à côté de la zone de saisie, puis **Plugins**, **Add marketplace** avec `DevLan-Fargus/Claude-Code-Better-Hud`, puis **Add plugin**.
 
 ### Installation manuelle, depuis un dossier
 
