@@ -736,6 +736,7 @@ export const register: Register = (on, rawOptions) => {
           <Button
             key={`toggle-${field}`}
             label={`${o[field] ? '✓' : '·'} ${label}`}
+            {...(o.transparentBackground ? { plain: true as const } : {})}
             dimColor={!o[field]}
             onPress={() => setSwitch($, field, !o[field])}
           />
