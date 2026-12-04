@@ -1428,6 +1428,7 @@ type Metrics = {
 const FALLBACK_COLUMNS = 100
 const USABLE = 0.9 // of the row; the rest keeps it from wrapping on a rounding error
 const DESKTOP_CELL = 7.5 // CSS px per character cell, about
+const STACKED_MAX = 400 // cells: a stacked meter's bar is held by its row alone
 
 function barLength(columns: number, pieces: readonly Piece[], m: Metrics) {
   const bars = pieces.reduce((sum, piece) => sum + piece.bars, 0)
@@ -1875,10 +1876,15 @@ export const register: Register = (on, rawOptions) => {
       return [{ text, parts: 4, bars: 1 }]
     }
     // Short labels on the terminal put the meters on one row: they share it, words included.
+    // Full labels stack the meters, each on a row of its own: its bar takes all the row its words
+    // leave, the same length for both so they end together.
+    const stacked = o.fullLabels
     const sharedBar = (metrics: Metrics) =>
-      isTerminal && !o.fullLabels
-        ? barLength(columns, progress.flatMap(meter => meterPiece(meter, true)), metrics)
-        : Math.min(...progress.map(meter => barLength(columns, meterPiece(meter), metrics)))
+      stacked
+        ? Math.min(...progress.map(meter => barLength(columns, meterPiece(meter, true), { ...metrics, max: STACKED_MAX })))
+        : isTerminal
+          ? barLength(columns, progress.flatMap(meter => meterPiece(meter, true)), metrics)
+          : Math.min(...progress.map(meter => barLength(columns, meterPiece(meter), metrics)))
 
     const { Box, Text, Button } = $.ui.resolve(e)
     const gear = (
@@ -2284,7 +2290,13 @@ export const register: Register = (on, rawOptions) => {
           </Box>
         )}
         {progress.length > 0 && (
-          <Box key="progress" flexDirection="row" gap={rowGap} flexWrap="wrap" alignItems="center">
+          <Box
+            key="progress"
+            flexDirection={stacked ? 'column' : 'row'}
+            gap={rowGap}
+            flexWrap="wrap"
+            alignItems={stacked ? 'stretch' : 'center'}
+          >
             {progress.map(meter => (
               <Box key={meter.key} flexDirection="column" flexShrink={1} {...frame}>
               <Box key="head" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>

@@ -291,6 +291,9 @@ test('the Tâches and Arrière-plan bars start and end at the same place', async
   const meterWidths = svgs.filter(svg => /^(Tâches|Arrière-plan) /.test(String(prop(svg, 'alt')))).map(svg => prop(svg, 'width'))
   expect(meterWidths.length).toBe(2)
   expect(meterWidths[0]).toBe(meterWidths[1])
+  // Stacked, each meter on its own row: the bar takes the row its words leave (100 columns here).
+  expect(Number(meterWidths[0])).toBeGreaterThan(300)
+  expect(Number(meterWidths[0])).toBeLessThan(100 * 7.5)
   const titles = (await desktop.findAll({ type: 'Box', key: 'title' })) as Array<Record<string, unknown>>
   expect(titles.map(box => prop(box, 'width'))).toEqual(['Arrière-plan'.length + 1, 'Arrière-plan'.length + 1])
   await desktop.unmount()
