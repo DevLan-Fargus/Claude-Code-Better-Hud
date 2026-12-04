@@ -131,16 +131,23 @@ const progressColor = (percent: number) => (percent >= 100 ? COLOR.ok : COLOR.in
 // ── Fading out ────────────────────────────────────────────────────────────────────────────────
 
 /**
- * A line that leaves fades in steps: its colors turn to the theme's dim ones (which suit a dark or
- * a light theme alike), then fainter still, then it goes. Surfaces draw no opacity for text.
+ * A line that leaves fades slowly, in five steps over 3.5 s: its own colors dimmed, then the theme's
+ * dim colors (which suit a dark or a light theme alike), each one dimmed again, then it goes.
+ * Surfaces draw no opacity for text; the bars of the desktop app lose theirs a little at each step.
  */
-const FADE_STEP_MS = 400
-const FADE_STEPS = 2
-const FADE_TONE = ['inactive', 'subtle'] as const
-const BAR_OPACITY = [1, 0.5, 0.25]
+const FADE_STEP_MS = 700
+const FADE_STEPS = 5
+const FADE_TONE = [undefined, 'inactive', 'inactive', 'subtle', 'subtle'] as const
+const FADE_DIM = [true, false, true, false, true] as const
+const BAR_OPACITY = [1, 0.8, 0.6, 0.42, 0.26, 0.12]
 
-/** The color to draw with at a fade level; level 0 keeps the line's own. */
-const tone = (fade: number, color?: string) => (fade > 0 ? FADE_TONE[Math.min(fade, FADE_STEPS) - 1] : color)
+const fadeStep = (fade: number) => Math.min(fade, FADE_STEPS) - 1
+
+/** The color to draw with at a fade level; level 0, and level 1, keep the line's own. */
+const tone = (fade: number, color?: string) => (fade > 0 ? (FADE_TONE[fadeStep(fade)] ?? color) : color)
+
+/** Whether a fade level dims the text that is not dim already. */
+const faint = (fade: number) => fade > 0 && FADE_DIM[fadeStep(fade)]
 
 // ── Formatting ────────────────────────────────────────────────────────────────────────────────
 
@@ -1083,9 +1090,12 @@ export const register: Register = (on, rawOptions) => {
     const hasUsageRow = session !== undefined || chips.length > 0
     // One line on top, words that wrap: the kind, the name, then the detail and the plugin.
     // Each item fades on its own; the ⚡ goes with the last one.
+    const lastFade = Math.min(...recent.map(item => item.fade ?? 0))
     const loaded = recent.length > 0 && (
       <Text key="recent" wrap="wrap">
-        <Text color={tone(Math.min(...recent.map(item => item.fade ?? 0)), COLOR.info)}>⚡</Text>
+        <Text color={tone(lastFade, COLOR.info)} dimColor={faint(lastFade)}>
+          ⚡
+        </Text>
         {recent.map(item => {
           const fade = item.fade ?? 0
           return (
@@ -1094,7 +1104,7 @@ export const register: Register = (on, rawOptions) => {
                 {'  '}
                 {KIND_LABEL[item.kind]}{' '}
               </Text>
-              <Text bold={fade === 0} color={tone(fade)}>
+              <Text bold={fade === 0} color={tone(fade)} dimColor={faint(fade)}>
                 {item.name}
               </Text>
               {item.detail && (
@@ -1129,8 +1139,10 @@ export const register: Register = (on, rawOptions) => {
                   <Text dimColor color={tone(meter.fade)}>
                     {meter.title.padEnd(titleWidth)}{' '}
                   </Text>
-                  <Text color={tone(meter.fade, progressColor(meter.percent))}>{cells(meter.percent, meterBar)} </Text>
-                  <Text bold={meter.fade === 0} color={tone(meter.fade)}>
+                  <Text color={tone(meter.fade, progressColor(meter.percent))} dimColor={faint(meter.fade)}>
+                    {cells(meter.percent, meterBar)}{' '}
+                  </Text>
+                  <Text bold={meter.fade === 0} color={tone(meter.fade)} dimColor={faint(meter.fade)}>
                     {meter.percent}%
                   </Text>
                   <Text dimColor color={tone(meter.fade)}>
@@ -1225,7 +1237,7 @@ export const register: Register = (on, rawOptions) => {
                   width={meterBar}
                   height={BAR_HEIGHT}
                 />
-                <Text bold={meter.fade === 0} color={tone(meter.fade)}>
+                <Text bold={meter.fade === 0} color={tone(meter.fade)} dimColor={faint(meter.fade)}>
                   {meter.percent}%
                 </Text>
                 <Text dimColor color={tone(meter.fade)}>

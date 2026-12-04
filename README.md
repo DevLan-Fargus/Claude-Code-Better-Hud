@@ -18,7 +18,7 @@ Auteur : **Fargus**
 - **Tâches** : l'avancement en % de la liste de tâches en cours (TodoWrite, TaskCreate/TaskUpdate, ou la liste de l'app de bureau), avec la tâche en cours.
 - **Arrière-plan** : l'avancement en % du travail lancé en fond (sous-agents, commandes Bash ou PowerShell en arrière-plan, moniteurs, workflows), avec le nombre de tâches en cours.
 
-Une ligne qui s'en va ne disparaît pas d'un coup : elle s'estompe en fondu (les couleurs passent aux teintes atténuées du thème, puis la ligne s'efface). C'est le cas de la ligne Chargés, et des lignes Tâches et Arrière-plan quand une nouvelle demande les remet à zéro. Après un `/clear`, le bandeau repart vide.
+Une ligne qui s'en va ne disparaît pas d'un coup : elle s'estompe lentement, en fondu sur 3,5 secondes (ses couleurs pâlissent en cinq paliers jusqu'aux teintes les plus atténuées du thème, et les barres deviennent transparentes, puis la ligne s'efface). C'est le cas de la ligne Chargés, et des lignes Tâches et Arrière-plan quand une nouvelle demande les remet à zéro. Après un `/clear`, le bandeau repart vide.
 
 Les barres sont élastiques : moins il y a d'éléments affichés, plus elles s'allongent pour occuper la ligne ; plus il y en a, plus elles raccourcissent.
 
