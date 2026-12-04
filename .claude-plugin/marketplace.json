@@ -1,0 +1,6 @@
+{
+  "name": "better-hud",
+  "owner": { "name": "Fargus" },
+  "description": "Better HUD, a Claude Code mod: usage limits, pace and task progress above the prompt.",
+  "plugins": [{ "name": "better-hud", "source": "./" }]
+}
