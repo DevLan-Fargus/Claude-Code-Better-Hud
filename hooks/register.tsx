@@ -1067,14 +1067,50 @@ function fadeOut($: EngineInterface, key: keyof Leaving, clear: () => Promise<un
   })
 }
 
+const fading: Partial<Record<keyof Leaving, boolean>> = {}
+
+/** A row whose work is all done fades out, once; work that comes back in the meantime keeps it. */
+function leave($: EngineInterface, key: 'tasks' | 'agents') {
+  if (fading[key]) return
+  fading[key] = true
+  lingerTimer[key]?.cancel()
+  lingerTimer[key] = undefined
+  const clear =
+    key === 'tasks'
+      ? () => update($, tasksAtom, now => (tasksDone(now) ? [] : now))
+      : () => update($, agentsAtom, now => (agentsDone(now) ? [] : now))
+  fadeOut($, key, () => clear().finally(() => (fading[key] = false)))
+}
+
 /** A new request starts a clean count, but only for a list whose work is all done: it fades out. */
 async function clearFinished($: EngineInterface) {
   const [{ value: tasks = [] }, { value: agents = [] }] = await Promise.all([
     $.state.get({ plugin: 'better-hud', key: 'tasks' } as const),
     $.state.get({ plugin: 'better-hud', key: 'agents' } as const),
   ])
-  if (tasksDone(tasks)) fadeOut($, 'tasks', () => update($, tasksAtom, now => (tasksDone(now) ? [] : now)))
-  if (agentsDone(agents)) fadeOut($, 'agents', () => update($, agentsAtom, now => (agentsDone(now) ? [] : now)))
+  if (tasksDone(tasks)) leave($, 'tasks')
+  if (agentsDone(agents)) leave($, 'agents')
+}
+
+/** A row whose work is all done is gone 15 s later, its fade included, as the Chargés line. */
+const DONE_LINGER_MS = 15_000 - FADE_STEPS * FADE_STEP_MS
+const lingerTimer: Partial<Record<'tasks' | 'agents', Timer>> = {}
+
+/**
+ * Once all its work is done, a row goes by itself after a moment, with no new request needed;
+ * work that starts again before then keeps it.
+ */
+function lingerIfDone($: EngineInterface, key: 'tasks' | 'agents', isDone: boolean) {
+  if (!isDone) {
+    lingerTimer[key]?.cancel()
+    lingerTimer[key] = undefined
+    return
+  }
+  if (lingerTimer[key] || fading[key]) return
+  lingerTimer[key] = $.clock.after(DONE_LINGER_MS, () => {
+    lingerTimer[key] = undefined
+    void clearFinished($).catch(() => undefined)
+  })
 }
 
 // ── Skills, plugins, connectors and tools in use ──────────────────────────────────────────────
@@ -1330,6 +1366,8 @@ async function syncGlide($: EngineInterface) {
     if (meter) glide($, key, meter.percent, shown[key])
     else if (shown[key] !== undefined) forget($, key)
   }
+  lingerIfDone($, 'tasks', tasksDone(tasks))
+  lingerIfDone($, 'agents', agentsDone(agents))
 }
 
 /** A row gone: its next showing starts from its own share. */

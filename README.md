@@ -22,7 +22,7 @@ Auteur : **Fargus**
 - **Tâches** : l'avancement en % de la liste de tâches en cours (TodoWrite, TaskCreate/TaskUpdate, ou la liste de l'app de bureau). En texte entier, les tâches s'empilent une par ligne : ✓ faite, ▸ en cours, ○ à venir.
 - **Arrière-plan** : l'avancement en % du travail en cours (sous-agents, commandes Bash ou PowerShell, y compris celles lancées par les agents d'un workflow et celles qui ne produisent aucune sortie, moniteurs, workflows), avec le nombre de tâches en cours. En texte entier, chaque travail en cours a sa ligne ; un travail terminé disparaît de la liste. Cliquez sur un sous-agent pour afficher sa conversation, ou sur **■** pour arrêter un travail.
 
-Une ligne qui s'en va ne disparaît pas d'un coup : elle s'estompe lentement, en fondu sur 3,5 secondes (ses couleurs pâlissent en cinq paliers jusqu'aux teintes les plus atténuées du thème, et les barres deviennent transparentes, puis la ligne s'efface). C'est le cas de la ligne Chargés, et des lignes Tâches et Arrière-plan quand une nouvelle demande les remet à zéro. Après un `/clear`, le bandeau repart vide.
+Une ligne qui s'en va ne disparaît pas d'un coup : elle s'estompe lentement, en fondu sur 3,5 secondes (ses couleurs pâlissent en cinq paliers jusqu'aux teintes les plus atténuées du thème, et les barres deviennent transparentes, puis la ligne s'efface). C'est le cas de la ligne Chargés, et des lignes Tâches et Arrière-plan : une fois tout leur travail fini, elles s'en vont seules 15 secondes plus tard (ou dès une nouvelle demande). Après un `/clear`, le bandeau repart vide.
 
 ## Le design
 

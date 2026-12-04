@@ -513,6 +513,27 @@ test('a finished task list fades out when a new request comes', async ($, on) =>
   await ui.unmount()
 })
 
+test('a finished task list goes by itself 15 s later, its fade included, with no new request', async ($, on) => {
+  const clock = await planBand($, on)
+  await $.tool.call({ tool: 'mcp__ccd_turn__wrap_up', recap: 'ok' } as never)
+  const mount = () => $.ui.mount({ plugin: 'better-hud', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 10 } } as never)
+  await clock.advance(11_000)
+  let ui = await mount()
+  expect(lookOf(await ui.find({ type: 'Text', text: /^100%$/ }))).toEqual([undefined, false])
+  await ui.unmount()
+  // From 11.5 s, one step every 0.7 s, then gone at 15 s.
+  await clock.advance(800)
+  for (const look of FADE_LOOK) {
+    ui = await mount()
+    expect(lookOf(await ui.find({ type: 'Text', text: /^100%$/ }))).toEqual([...look])
+    await ui.unmount()
+    await clock.advance(700)
+  }
+  ui = await mount()
+  expect(await ui.find({ type: 'Text', text: /^Tâches$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
 const mountBand = ($: Parameters<TestBody>[0], surface: 'terminal' | 'desktop' = 'terminal') =>
   $.ui.mount({ plugin: 'better-hud', surface, component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 10 } } as never)
 
