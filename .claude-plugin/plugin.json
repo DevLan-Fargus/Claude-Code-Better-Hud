@@ -1,6 +1,6 @@
 {
   "name": "better-hud",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Better HUD: band above the prompt with session cost, 5-hour and weekly limits (pace, reset time) the model, today's cost, the context by category, the progress of tasks and background work, errors and waiting permissions, and /hud.",
   "author": {
     "name": "Fargus"

@@ -97,9 +97,17 @@ export type TaskItem = {
 
 /**
  * One piece of background work: a subagent or teammate seen in $.agent.list() (`kind` absent
- * or `agent`), or a background shell, monitor or workflow (`job`); kept once it has ended.
+ * or `agent`), a background shell, monitor or workflow (`job`), or a command run in the foreground
+ * by the main loop or a subagent (`run`); kept once it has ended.
  */
-export type AgentItem = { id: string; label: string; isDone: boolean; kind?: 'agent' | 'job' }
+export type AgentItem = {
+  id: string
+  label: string
+  isDone: boolean
+  kind?: 'agent' | 'job' | 'run'
+  /** The subagent whose call started a job or a run; absent on the main loop. */
+  owner?: string
+}
 
 declare module 'claude-code' {
   interface PluginState {

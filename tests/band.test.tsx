@@ -324,13 +324,57 @@ async function planBand(...[$, on]: Parameters<TestBody>) {
   return clock
 }
 
-test('labels show in full by default', async ($, on) => {
+test('labels show in full by default, one task per line', async ($, on) => {
   await planBand($, on)
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ plugin: 'better-hud', surface, component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
-    expect(await ui.find({ type: 'Text', text: new RegExp(`· ${LONG}$`) })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: new RegExp(`^${LONG}$`) })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Tester$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^▸ $/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^○ $/ })).toBeDefined()
     await ui.unmount()
   }
+})
+
+test('a command run in the foreground shows on its own line while it runs, then counts as done', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  on('fs.write', () => undefined as never)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  on('agent.list', () => ({ value: [] }) as never)
+  let finish = () => {}
+  const gate = new Promise<void>(resolve => (finish = resolve))
+  on('tool.call', async ($, e) => {
+    const input = e as { tool: string; run_in_background?: boolean }
+    if (input.tool === 'Bash' && input.run_in_background) {
+      return { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1' }, text: 'ok' } as never
+    }
+    if (input.tool === 'Bash') await gate
+    return { result: { stdout: '', stderr: '', interrupted: false }, text: 'ok' } as never
+  })
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev', description: 'Serveur', run_in_background: true } as never)
+  const running = $.tool.call({ tool: 'Bash', command: 'node mesure.js', description: 'Mesurer sans sortie' } as never)
+  await clock.advance(1_000)
+
+  const look = async (surface: 'terminal' | 'desktop') =>
+    $.ui.mount({ plugin: 'better-hud', surface, component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await look(surface)
+    expect(await ui.find({ type: 'Text', text: /2 en cours/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Serveur$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Mesurer sans sortie$/ })).toBeDefined()
+    await ui.unmount()
+  }
+
+  finish()
+  await running
+  await clock.advance(1_000)
+  const ui = await look('desktop')
+  expect(await ui.find({ type: 'Text', text: /1 en cours/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^1\/2$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Mesurer sans sortie$/ })).toBeUndefined()
+  await ui.unmount()
 })
 
 test('the short version cuts labels', { options: { fullLabels: false } } as never, async ($, on) => {

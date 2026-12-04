@@ -876,6 +876,8 @@ async function followTaskTool($: EngineInterface, tool: string, input: Fields, o
 const ENDED = new Set(['completed', 'failed', 'killed'])
 const AGENT_POLL_MS = 5_000
 
+const isAgent = (item: AgentItem) => (item.kind ?? 'agent') === 'agent'
+
 const sameItems = (a: AgentItem[], b: AgentItem[]) =>
   a.length === b.length &&
   a.every((item, i) => item.id === b[i]!.id && item.isDone === b[i]!.isDone && item.label === b[i]!.label)
@@ -892,7 +894,7 @@ async function pollAgents($: EngineInterface) {
       byId.set(agent.id, { id: agent.id, label, isDone: ENDED.has(agent.status), kind: 'agent' })
     }
     for (const [id, item] of byId) {
-      if (item.kind !== 'job' && !item.isDone && !present.has(id)) byId.set(id, { ...item, isDone: true })
+      if (isAgent(item) && !item.isDone && !present.has(id)) byId.set(id, { ...item, isDone: true })
     }
     const next = [...byId.values()]
     return sameItems(next, items) ? items : next
@@ -912,7 +914,7 @@ async function pollIfNeeded($: EngineInterface) {
     $.state.get({ plugin: 'better-hud', key: 'agents' } as const),
     $.clock.now(),
   ])
-  const isRunning = items.some(item => item.kind !== 'job' && !item.isDone)
+  const isRunning = items.some(item => isAgent(item) && !item.isDone)
   if (!isRunning && now - lastPoll < AGENT_IDLE_MS) return
   lastPoll = now
   await pollAgents($)
@@ -937,9 +939,38 @@ async function stopItem($: EngineInterface, item: AgentItem) {
   await jobsEnded($, [item.id])
 }
 
-async function jobStarted($: EngineInterface, id: string, label: string) {
-  const item: AgentItem = { id, label: oneLine(label), isDone: false, kind: 'job' }
+async function jobStarted($: EngineInterface, id: string, label: string, owner?: string) {
+  const item: AgentItem = { id, label: oneLine(label), isDone: false, kind: 'job', ...(owner ? { owner } : {}) }
   await update($, agentsAtom, items => [...items.filter(other => other.id !== id), item])
+}
+
+let runCount = 0
+
+/** The label a shell call shows: its description, else its command. */
+const shellLabel = (tool: string, input: Fields) =>
+  (typeof input.description === 'string' && input.description) ||
+  (typeof input.command === 'string' && input.command) ||
+  tool
+
+/**
+ * A command run in the foreground (by the main loop or a subagent, a workflow's included) shows
+ * while it runs, as the background panel of the desktop app lists it. Returns its id.
+ */
+async function runStarted($: EngineInterface, tool: string, input: Fields, owner?: string) {
+  const id = `run-${++runCount}-${await $.clock.now()}`
+  const item: AgentItem = { id, label: oneLine(shellLabel(tool, input)), isDone: false, kind: 'run', ...(owner ? { owner } : {}) }
+  await update($, agentsAtom, items => [...items, item])
+  await syncGlide($).catch(() => undefined)
+  return id
+}
+
+/** The run ended: done, or, moved to the background, it goes on as that job; refused, it goes. */
+async function runEnded($: EngineInterface, id: string, outcome: 'done' | 'refused' | { jobId: string }) {
+  await update($, agentsAtom, items => {
+    if (outcome === 'refused') return items.filter(item => item.id !== id)
+    if (outcome === 'done') return items.map(item => (item.id === id ? { ...item, isDone: true } : item))
+    return items.map(item => (item.id === id ? { ...item, id: outcome.jobId, kind: 'job' as const } : item))
+  })
 }
 
 async function jobsEnded($: EngineInterface, ids: Iterable<string>) {
@@ -952,18 +983,18 @@ async function jobsEnded($: EngineInterface, ids: Iterable<string>) {
   )
 }
 
-async function followJobTool($: EngineInterface, tool: string, input: Fields, output: Fields) {
+async function followJobTool($: EngineInterface, tool: string, input: Fields, output: Fields, owner?: string) {
   const text = (value: unknown) => (typeof value === 'string' ? value : '')
   if (tool === 'Bash' || tool === 'PowerShell') {
     const id = text(output.backgroundTaskId)
-    if (id) await jobStarted($, id, text(input.description) || text(input.command) || tool)
+    if (id) await jobStarted($, id, shellLabel(tool, input), owner)
   } else if (tool === 'Monitor') {
     const id = text(output.taskId)
     // A persistent monitor runs for the whole session: it is no work that ends.
-    if (id && output.persistent !== true) await jobStarted($, id, text(input.description) || 'Moniteur')
+    if (id && output.persistent !== true) await jobStarted($, id, text(input.description) || 'Moniteur', owner)
   } else if (tool === 'Workflow') {
     const id = text(output.taskId)
-    if (id) await jobStarted($, id, text(output.workflowName) || 'Workflow')
+    if (id) await jobStarted($, id, text(output.workflowName) || 'Workflow', owner)
   } else if (tool === 'TaskStop') {
     const id = text(input.task_id) || text(input.shell_id) || text(output.task_id)
     if (id) await jobsEnded($, [id])
@@ -983,15 +1014,20 @@ function endedIds(text: string) {
 
 type InFlight = { id: string; type: string; description: string; command?: string; name?: string }
 
-/** At a turn's end the Stop hook lists what still runs: every other job has ended. */
-async function settleJobs($: EngineInterface, inFlight: readonly InFlight[]) {
-  const jobs = inFlight.filter(task => task.type !== 'subagent')
-  const live = new Set(jobs.map(task => task.id))
+/**
+ * At a turn's end the Stop hook lists what still runs: every other job has ended. A subagent's
+ * SubagentStop (`owner`) settles the jobs that subagent started, and adds none: a workflow's
+ * agents end one after another, while the main loop may wait idle for the whole workflow.
+ */
+async function settleJobs($: EngineInterface, inFlight: readonly InFlight[], owner?: string) {
+  const jobs = owner === undefined ? inFlight.filter(task => task.type !== 'subagent') : []
+  const live = new Set(inFlight.map(task => task.id))
   await update($, agentsAtom, items => {
     const known = new Set(items.map(item => item.id))
     let changed = false
     const settled = items.map(item => {
       if (item.kind !== 'job' || item.isDone || live.has(item.id)) return item
+      if (owner !== undefined && item.owner !== owner) return item
       changed = true
       return { ...item, isDone: true }
     })
@@ -1516,8 +1552,15 @@ type Meter = {
   detail?: string
   /** The running items a press opens or stops, in place of `detail`'s text. */
   items?: AgentItem[]
+  /** Full labels: one line per task, or per running item, stacked under the meter. */
+  lines?: MeterLine[]
   fade?: number
 }
+
+type MeterLine = { key: string; mark: string; label: string; state: 'done' | 'active' | 'pending'; item?: AgentItem }
+
+const STEP_MARK = { completed: '✓', in_progress: '▸', pending: '○' } as const
+const STEP_STATE = { completed: 'done', in_progress: 'active', pending: 'pending' } as const
 
 /** Tâches and Arrière-plan. Full labels list every running job; short ones name the first, cut. */
 function meters(tasks: TaskItem[], agents: AgentItem[], fullLabels: boolean): Meter[] {
@@ -1533,13 +1576,15 @@ function meters(tasks: TaskItem[], agents: AgentItem[], fullLabels: boolean): Me
       total: tasks.length,
       percent: ratio(done, tasks.length),
       running: 0,
-      detail: label(active?.label),
+      detail: fullLabels ? undefined : label(active?.label),
+      lines: fullLabels
+        ? tasks.map(task => ({ key: task.id, mark: STEP_MARK[task.status], label: task.label, state: STEP_STATE[task.status] }))
+        : undefined,
     })
   }
   if (agents.length > 0) {
     const live = agents.filter(item => !item.isDone)
     const done = agents.length - live.length
-    const detail = fullLabels ? live.map(item => item.label).join(' · ') : live[0]?.label
     list.push({
       key: 'agents',
       title: 'Arrière-plan',
@@ -1547,8 +1592,11 @@ function meters(tasks: TaskItem[], agents: AgentItem[], fullLabels: boolean): Me
       total: agents.length,
       percent: ratio(done, agents.length),
       running: live.length,
-      detail: label(detail),
-      items: (fullLabels ? live : live.slice(0, 1)).map(item => ({ ...item, label: label(item.label) ?? '' })),
+      detail: fullLabels ? undefined : label(live[0]?.label),
+      items: fullLabels ? undefined : live.slice(0, 1).map(item => ({ ...item, label: label(item.label) ?? '' })),
+      lines: fullLabels
+        ? live.map(item => ({ key: item.id, mark: '⟳', label: item.label, state: 'active' as const, item }))
+        : undefined,
     })
   }
   return list
@@ -1620,7 +1668,25 @@ export const register: Register = (on, rawOptions) => {
   })
 
   on('tool.call', async ($, e, next) => {
-    const result = await next(e)
+    const shell = (e.tool as string) === 'Bash' || (e.tool as string) === 'PowerShell'
+    const fields = e as unknown as Fields
+    const runId =
+      shell && fields.run_in_background !== true
+        ? await runStarted($, e.tool as string, fields, e.agentId).catch(() => undefined)
+        : undefined
+    let result: Awaited<ReturnType<typeof next>>
+    try {
+      result = await next(e)
+    } catch (error) {
+      if (runId) await runEnded($, runId, 'done').catch(() => undefined)
+      throw error
+    }
+    if (runId) {
+      const output = (succeeded(result) ? (result.result ?? {}) : {}) as Fields
+      const jobId = typeof output.backgroundTaskId === 'string' ? output.backgroundTaskId : ''
+      const refused = (result as { deny?: string }).deny !== undefined
+      await runEnded($, runId, refused ? 'refused' : jobId ? { jobId } : 'done').catch(() => undefined)
+    }
     void permissionDone($, e.tool as string).catch(() => undefined)
     const failure = result as { isError?: boolean; text?: string } | undefined
     if (failure?.isError === true && e.agentId === undefined) {
@@ -1634,7 +1700,7 @@ export const register: Register = (on, rawOptions) => {
       if (/^(TodoWrite|TaskCreate|TaskUpdate|TaskList)$|ccd_turn__(update_plan|wrap_up)$/.test(tool)) {
         await followTaskTool($, tool, input, output, e.agentId === undefined)
       } else if (/^(Bash|PowerShell|Monitor|Workflow|TaskStop)$/.test(tool)) {
-        await followJobTool($, tool, input, output)
+        if (!runId) await followJobTool($, tool, input, output, e.agentId)
       } else if (tool === 'Agent') {
         void pollAgents($)
       }
@@ -1650,6 +1716,13 @@ export const register: Register = (on, rawOptions) => {
   on('skill.prompt', async ($, e, next) => {
     const result = await next(e)
     await noteUsed($, [skillFound(e.skill, e.pluginName)]).catch(() => undefined)
+    return result
+  }).catch(($, e, next) => next(e))
+
+  on('classic.SubagentStop', async ($, e, next) => {
+    const result = await next(e)
+    if (e.background_tasks) await settleJobs($, e.background_tasks, e.agent_id).catch(() => undefined)
+    await syncGlide($).catch(() => undefined)
     return result
   }).catch(($, e, next) => next(e))
 
@@ -1934,16 +2007,56 @@ export const register: Register = (on, rawOptions) => {
         <Text key={`sep-${item.id}`} dimColor color={tone(meter.fade)}>
           {' · '}
         </Text>,
-        item.kind === 'job' ? (
-          <Text key={`open-${item.id}`} dimColor color={tone(meter.fade)}>
+        ...itemParts(item, meter.fade),
+      ])
+
+    /** An item's name, a press opening a subagent, then its ■; a foreground run has neither. */
+    function itemParts(item: AgentItem, fade: number) {
+      return [
+        isAgent(item) ? (
+          <Button key={`open-${item.id}`} label={item.label} plain dimColor onPress={() => openItem($, item)} />
+        ) : (
+          <Text key={`open-${item.id}`} dimColor color={tone(fade)} wrap="wrap">
             {item.label}
           </Text>
-        ) : (
-          <Button key={`open-${item.id}`} label={item.label} plain dimColor onPress={() => openItem($, item)} />
         ),
-        <Text key={`gap-${item.id}`}> </Text>,
-        <Button key={`stop-${item.id}`} label="■" plain dimColor onPress={() => stopItem($, item)} />,
-      ])
+        ...(item.kind === 'run'
+          ? []
+          : [
+              <Text key={`gap-${item.id}`}> </Text>,
+              <Button key={`stop-${item.id}`} label="■" plain dimColor onPress={() => stopItem($, item)} />,
+            ]),
+      ]
+    }
+
+    /** The stacked lines under a meter: ✓ done, ▸ under way, ○ to come, ⟳ running. */
+    const stackLines = (meter: Meter & { fade: number }) =>
+      (meter.lines ?? []).map(line => (
+        <Box key={`line-${line.key}`} flexDirection="row" paddingLeft={2}>
+          <Box flexShrink={0}>
+            <Text color={line.state === 'active' ? ink(meter.key === 'agents' ? C.warn : C.info) : tone(meter.fade)} dimColor={line.state !== 'active'}>
+              {line.mark}{' '}
+            </Text>
+          </Box>
+          {line.item ? (
+            <Box flexDirection="row" flexShrink={1} flexWrap="wrap">
+              {itemParts(line.item, meter.fade)}
+            </Box>
+          ) : (
+            <Box flexShrink={1}>
+              <Text
+                bold={line.state === 'active' && meter.fade === 0}
+                dimColor={line.state !== 'active' || faint(meter.fade)}
+                color={tone(meter.fade)}
+                strikethrough={line.state === 'done'}
+                wrap="wrap"
+              >
+                {line.label}
+              </Text>
+            </Box>
+          )}
+        </Box>
+      ))
 
     // ⏱ breathes while the turn runs: full and dim by turns, each second.
     const breathe = timer?.isRunning === true && Math.floor((turn.elapsedMs ?? 0) / 1000) % 2 === 1
@@ -2013,7 +2126,8 @@ export const register: Register = (on, rawOptions) => {
           {progress.length > 0 && (
             <Box key="progress" flexDirection={o.fullLabels ? 'column' : 'row'} columnGap={3}>
               {progress.map(meter => (
-                <Box key={meter.key} flexDirection="row" flexWrap="wrap">
+                <Box key={meter.key} flexDirection="column">
+                <Box key="head" flexDirection="row" flexWrap="wrap">
                   <Text key="meter">
                     <Text dimColor color={tone(meter.fade)}>
                       {meter.title.padEnd(titleWidth)}{' '}
@@ -2037,6 +2151,8 @@ export const register: Register = (on, rawOptions) => {
                     )}
                   </Text>
                   {itemControls(meter)}
+                </Box>
+                {stackLines(meter)}
                 </Box>
               ))}
             </Box>
@@ -2170,15 +2286,8 @@ export const register: Register = (on, rawOptions) => {
         {progress.length > 0 && (
           <Box key="progress" flexDirection="row" gap={rowGap} flexWrap="wrap" alignItems="center">
             {progress.map(meter => (
-              <Box
-                key={meter.key}
-                flexDirection="row"
-                flexWrap="wrap"
-                flexShrink={1}
-                alignItems="center"
-                columnGap={1}
-                {...frame}
-              >
+              <Box key={meter.key} flexDirection="column" flexShrink={1} {...frame}>
+              <Box key="head" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
                 <Box key="title" width={titleWidth + 1} flexShrink={0}>
                   <Text dimColor color={tone(meter.fade)}>
                     {meter.title}
@@ -2203,6 +2312,8 @@ export const register: Register = (on, rawOptions) => {
                   </Text>
                 )}
                 {itemControls(meter)}
+              </Box>
+              {stackLines(meter)}
               </Box>
             ))}
           </Box>

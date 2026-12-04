@@ -19,8 +19,8 @@ Auteur : **Fargus**
 - **⚡ Chargés** : pendant 15 secondes, une ligne tout en haut nomme le skill, l'agent de plugin ou le connecteur (MCP) qui vient de servir, ou les outils que Claude vient de charger, avec le plugin d'où ils viennent. Elle se cache seule 15 secondes après le dernier usage, en fondu.
 - **⚠ Permission** : quand une fenêtre de permission attend votre réponse, une ligne en haut le dit, jusqu'à ce que vous répondiez.
 - **✖ Erreur** : un outil qui échoue s'affiche 15 secondes sur la ligne Chargés, avec le début du message d'erreur.
-- **Tâches** : l'avancement en % de la liste de tâches en cours (TodoWrite, TaskCreate/TaskUpdate, ou la liste de l'app de bureau), avec la tâche en cours.
-- **Arrière-plan** : l'avancement en % du travail lancé en fond (sous-agents, commandes Bash ou PowerShell en arrière-plan, moniteurs, workflows), avec le nombre de tâches en cours. Cliquez sur un sous-agent pour afficher sa conversation, ou sur **■** pour arrêter un travail.
+- **Tâches** : l'avancement en % de la liste de tâches en cours (TodoWrite, TaskCreate/TaskUpdate, ou la liste de l'app de bureau). En texte entier, les tâches s'empilent une par ligne : ✓ faite, ▸ en cours, ○ à venir.
+- **Arrière-plan** : l'avancement en % du travail en cours (sous-agents, commandes Bash ou PowerShell, y compris celles lancées par les agents d'un workflow et celles qui ne produisent aucune sortie, moniteurs, workflows), avec le nombre de tâches en cours. En texte entier, chaque travail en cours a sa ligne ; un travail terminé disparaît de la liste. Cliquez sur un sous-agent pour afficher sa conversation, ou sur **■** pour arrêter un travail.
 
 Une ligne qui s'en va ne disparaît pas d'un coup : elle s'estompe lentement, en fondu sur 3,5 secondes (ses couleurs pâlissent en cinq paliers jusqu'aux teintes les plus atténuées du thème, et les barres deviennent transparentes, puis la ligne s'efface). C'est le cas de la ligne Chargés, et des lignes Tâches et Arrière-plan quand une nouvelle demande les remet à zéro. Après un `/clear`, le bandeau repart vide.
 
@@ -68,7 +68,7 @@ Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, so
 | `showPace` | booléen | `true` | Affiche le rythme (Pace) |
 | `showReset` | booléen | `true` | Affiche le temps avant réinitialisation |
 | `showProgress` | booléen | `true` | Affiche les lignes Tâches et Arrière-plan |
-| `fullLabels` | booléen | `true` | Texte entier : la tâche en cours et tout le travail en arrière-plan, sur plusieurs lignes si besoin. Désactivé : version courte, coupée à 40 caractères |
+| `fullLabels` | booléen | `true` | Texte entier : les tâches et le travail en arrière-plan empilés, un par ligne. Désactivé : version courte, coupée à 40 caractères |
 | `showLoaded` | booléen | `true` | Affiche pendant 15 s les skills, agents de plugin, connecteurs et outils chargés |
 | `showTurn` | booléen | `true` | Affiche le chrono du tour en cours, puis les chiffres du dernier tour |
 | `limitAlerts` | booléen | `true` | Notifie quand une limite passe 80 % et 90 %, et quand elle est remise à zéro |
