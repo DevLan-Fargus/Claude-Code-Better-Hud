@@ -1,7 +1,7 @@
 {
   "name": "better-hud",
-  "version": "1.3.0",
-  "description": "Better HUD: band above the prompt with session cost, 5-hour and weekly limits (pace, reset time) and the progress of tasks and background work.",
+  "version": "1.4.0",
+  "description": "Better HUD: band above the prompt with session cost, 5-hour and weekly limits (pace, reset time) the model, today's cost, the context by category, the progress of tasks and background work, errors and waiting permissions, and /hud.",
   "author": {
     "name": "Fargus"
   },
@@ -73,6 +73,49 @@
       "title": "Limit alerts",
       "description": "A toast when the 5-hour or weekly limit passes 80 % and 90 %, and when it resets.",
       "default": true
+    },
+    "showModel": {
+      "type": "boolean",
+      "title": "Model chip",
+      "description": "The model and effort of the main conversation.",
+      "default": true
+    },
+    "showDaily": {
+      "type": "boolean",
+      "title": "Today's cost",
+      "description": "Beside the session's cost, what every session has cost today.",
+      "default": true
+    },
+    "showSpend": {
+      "type": "boolean",
+      "title": "Spend limit chip",
+      "description": "The share of a gateway's spend limit already used, when the account has one.",
+      "default": true
+    },
+    "showIssues": {
+      "type": "boolean",
+      "title": "Errors and permissions",
+      "description": "A tool that failed, for 15 seconds, and a permission dialog waiting for an answer.",
+      "default": true
+    },
+    "showSparkline": {
+      "type": "boolean",
+      "title": "5-hour curve",
+      "description": "A small curve of the 5-hour limit over the last 5 hours, beside its chip.",
+      "default": true
+    },
+    "themeColors": {
+      "type": "boolean",
+      "title": "Theme colors",
+      "description": "Draw the band's text in the theme's own colors rather than its palette.",
+      "default": false
+    },
+    "style": {
+      "type": "string",
+      "title": "Style",
+      "description": "standard (framed chips), minimal (text alone) or neon (vivid colors).",
+      "options": ["standard", "minimal", "neon"],
+      "default": "standard"
     },
     "sessionLabel": {
       "type": "string",

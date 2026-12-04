@@ -4,10 +4,14 @@
  *   Chargés       for 15 s: a skill, plugin agent or connector just used, or tools just loaded
  *   Tâches        the session's task list, % done and the step under way
  *   Arrière-plan  subagents, background shells, monitors and workflows, % done and what still runs
- *   S · 5h · Week session cost and context, then the 5-hour and weekly limits with pace and reset,
- *                 and ⏱ the running turn's time, or the last turn's time, tokens and cache share
+ *   S · 5h · Week session cost (and today's) and context, then the 5-hour and weekly limits with
+ *                 pace and reset, a gateway's spend limit, the model and effort, and ⏱ the running
+ *                 turn's time, or the last turn's time, tokens and cache share
  *
- * A toast warns when a limit passes 80 % and 90 %, and when it resets.
+ * A permission dialog waiting shows on top; a tool that fails shows for 15 s on the Chargés line.
+ * S opens the context window by category. A running background item opens or stops on a press.
+ * A toast warns when a limit passes 80 % and 90 %, and when it resets. /hud hides the band or
+ * flips an option.
  *
  * @author Fargus
  * @license MIT
@@ -15,11 +19,31 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionUsage, Timer, TurnUsage } from 'claude-code'
 
-import type { AgentItem, Leaving, Limit, Overrides, Recent, TaskItem, TurnInfo, Usage } from '../types'
+import type {
+  AgentItem,
+  ConfigValues,
+  ContextDetail,
+  Leaving,
+  Limit,
+  Glide,
+  ModelInfo,
+  Overrides,
+  Recent,
+  Sample,
+  Style,
+  TaskItem,
+  TurnInfo,
+  Usage,
+  Waiting,
+} from '../types'
 
 // ── Options ───────────────────────────────────────────────────────────────────────────────────
 
 const PLUGIN = 'better-hud'
+
+/** Standard: framed chips; Minimal: text alone, no frames; Néon: vivid colors and colored frames. */
+const STYLES = ['standard', 'minimal', 'neon'] as Style[]
+const STYLE_LABEL: Record<Style, string> = { standard: 'Standard', minimal: 'Minimal', neon: 'Néon' }
 
 type Options = {
   showSession: boolean
@@ -33,6 +57,13 @@ type Options = {
   showLoaded: boolean
   showTurn: boolean
   limitAlerts: boolean
+  showModel: boolean
+  showDaily: boolean
+  showSpend: boolean
+  showIssues: boolean
+  showSparkline: boolean
+  themeColors: boolean
+  style: Style
   sessionLabel: string
   fiveHourLabel: string
   weekLabel: string
@@ -51,6 +82,13 @@ const DEFAULTS: Options = {
   showLoaded: true,
   showTurn: true,
   limitAlerts: true,
+  showModel: true,
+  showDaily: true,
+  showSpend: true,
+  showIssues: true,
+  showSparkline: true,
+  themeColors: false,
+  style: 'standard',
   sessionLabel: 'S',
   fiveHourLabel: '5h',
   weekLabel: 'Week',
@@ -70,6 +108,12 @@ const SWITCHES = [
   ['showLoaded', 'Chargés'],
   ['showTurn', 'Chrono'],
   ['limitAlerts', 'Alertes'],
+  ['showModel', 'Modèle'],
+  ['showDaily', 'Jour'],
+  ['showSpend', 'Plafond'],
+  ['showIssues', 'Erreurs'],
+  ['showSparkline', 'Courbe'],
+  ['themeColors', 'Couleurs du thème'],
 ] as const satisfies ReadonlyArray<readonly [keyof Overrides, string]>
 
 type Switch = (typeof SWITCHES)[number][0]
@@ -87,6 +131,7 @@ function readOptions(raw: unknown): Options {
   }
   const result = options as Options
   result.refreshSeconds = Math.min(3600, Math.max(5, result.refreshSeconds))
+  if (!STYLES.includes(result.style)) result.style = DEFAULTS.style
   return result
 }
 
@@ -100,12 +145,37 @@ const agentsAtom = atom({ plugin: 'better-hud', key: 'agents' } as const, [] as 
 const recentAtom = atom({ plugin: 'better-hud', key: 'recent' } as const, [] as Recent[])
 const turnAtom = atom({ plugin: 'better-hud', key: 'turn' } as const, {} as TurnInfo)
 const leavingAtom = atom({ plugin: 'better-hud', key: 'leaving' } as const, { tasks: 0, agents: 0 } as Leaving)
+const modelAtom = atom({ plugin: 'better-hud', key: 'model' } as const, {} as ModelInfo)
+const waitingAtom = atom({ plugin: 'better-hud', key: 'waiting' } as const, null as Waiting | null)
+const contextOpenAtom = atom({ plugin: 'better-hud', key: 'contextOpen' } as const, false)
+const contextDetailAtom = atom({ plugin: 'better-hud', key: 'contextDetail' } as const, null as ContextDetail | null)
+const hiddenAtom = atom({ plugin: 'better-hud', key: 'hidden' } as const, false)
+const configAtom = atom({ plugin: 'better-hud', key: 'config' } as const, {} as ConfigValues)
+const glideAtom = atom({ plugin: 'better-hud', key: 'glide' } as const, {} as Glide)
+const historyAtom = atom({ plugin: 'better-hud', key: 'history' } as const, [] as Sample[])
 
 const STORE_KEY = 'overrides'
+const HIDDEN_KEY = 'hidden'
+const DAILY_KEY = 'daily'
+const HISTORY_KEY = 'history'
 
 // ── Look ──────────────────────────────────────────────────────────────────────────────────────
 
-const COLOR = {
+type Palette = {
+  ok: string
+  warn: string
+  high: string
+  danger: string
+  track: string
+  info: string
+  pill: string
+  pillFill: string
+  agent: string
+  connector: string
+  marker: string
+}
+
+const STANDARD: Palette = {
   ok: '#57ab5a',
   warn: '#d4a72c',
   high: '#ff8700',
@@ -114,19 +184,62 @@ const COLOR = {
   info: '#539bf5',
   pill: '#3a3f47',
   pillFill: '#2f6fd1',
+  agent: '#b083f0',
+  connector: '#39c5cf',
+  marker: '#e6edf3',
 }
+
+const NEON: Palette = {
+  ok: '#39ff14',
+  warn: '#ffe600',
+  high: '#ff9f1c',
+  danger: '#ff2b6d',
+  track: '#6b6b9a',
+  info: '#00e5ff',
+  pill: '#1b1b2f',
+  pillFill: '#7b2ff7',
+  agent: '#ff4fd8',
+  connector: '#00ffc8',
+  marker: '#ffffff',
+}
+
+/** The palette of the style in force; set at the start of each drawing. */
+let C: Palette = STANDARD
+
+/** With the theme's colors on, the text takes the theme's own for each role; the bars keep theirs. */
+const THEME_ROLE: Partial<Record<keyof Palette, string>> = {
+  ok: 'success',
+  warn: 'warning',
+  high: 'warning',
+  danger: 'error',
+  info: 'suggestion',
+  agent: 'planMode',
+  connector: 'ide',
+}
+
+let useTheme = false
+
+/** A text color: the palette's, or the theme's for the same role. */
+function ink(color: string | undefined) {
+  if (!useTheme || color === undefined) return color
+  const role = (Object.keys(THEME_ROLE) as Array<keyof Palette>).find(key => C[key] === color)
+  return (role && THEME_ROLE[role]) ?? color
+}
+
+/** The chip's frame turns orange from 80 %, red from 90 %. */
+const alertColor = (percent: number) => (percent >= 90 ? C.danger : percent >= 80 ? C.high : undefined)
 
 /** Green below half, then yellow, orange, and red from 90 %. */
 function usageColor(percent: number) {
-  return percent < 50 ? COLOR.ok : percent < 75 ? COLOR.warn : percent < 90 ? COLOR.high : COLOR.danger
+  return percent < 50 ? C.ok : percent < 75 ? C.warn : percent < 90 ? C.high : C.danger
 }
 
 /** Pace ≥ 0: spending slower than time passes. A small deficit is yellow, a large one red. */
 function paceColor(pace: number) {
-  return pace >= 0 ? COLOR.ok : pace > -10 ? COLOR.warn : COLOR.danger
+  return pace >= 0 ? C.ok : pace > -10 ? C.warn : C.danger
 }
 
-const progressColor = (percent: number) => (percent >= 100 ? COLOR.ok : COLOR.info)
+const progressColor = (percent: number) => (percent >= 100 ? C.ok : C.info)
 
 // ── Fading out ────────────────────────────────────────────────────────────────────────────────
 
@@ -184,7 +297,6 @@ function kilo(n: number) {
 /** 38s, 1m05s, 1h02. */
 function duration(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000))
-  const two = (n: number) => String(n).padStart(2, '0')
   if (seconds < 60) return `${seconds}s`
   const minutes = Math.floor(seconds / 60)
   if (minutes < 60) return `${minutes}m${two(seconds % 60)}s`
@@ -196,19 +308,40 @@ function contextText(context: NonNullable<Usage['context']>) {
   return `${kilo(used)}/${kilo(context.window)}`
 }
 
+const two = (n: number) => String(n).padStart(2, '0')
+
+/** The local calendar day of a moment: 2026-12-04. */
+function dayOf(ms: number) {
+  const date = new Date(ms)
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+}
+
+/** `claude-opus-5-5` → Opus 5.5; `claude-sonnet-4-20250514` → Sonnet 4; an alias, capitalized. */
+function modelName(id: string) {
+  const wide = /\[1m\]/i.test(id) ? ' 1M' : ''
+  const match = /(?:claude-)?(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?!\d)/i.exec(id)
+  const family = (word: string) => word[0]!.toUpperCase() + word.slice(1).toLowerCase()
+  if (match) return `${family(match[1]!)} ${match[2]}${match[3] ? `.${match[3]}` : ''}${wide}`
+  const bare = id.replace(/\[1m\]/i, '').trim()
+  return bare ? `${family(bare)}${wide}` : id
+}
+
 // ── Reading usage ─────────────────────────────────────────────────────────────────────────────
 
 const HOUR = 3_600_000
-const WINDOWS = { five_hour: 5 * HOUR, seven_day: 7 * 24 * HOUR } as const
+const WINDOWS: Record<string, number> = { five_hour: 5 * HOUR, seven_day: 7 * 24 * HOUR }
 
-function readLimit(usage: SessionUsage, kind: keyof typeof WINDOWS, now: number): Limit | undefined {
+/** A limit's reading; a window of no known length (a spend limit) has no pace. */
+function readLimit(usage: SessionUsage, kind: string, now: number): Limit | undefined {
   const found = usage.rateLimits.find(limit => limit.kind === kind)
   if (!found) return undefined
   const resetsInMs = found.resetsAt ? Date.parse(found.resetsAt) - now : Number.NaN
   if (Number.isNaN(resetsInMs)) return { percent: found.percentUsed }
   // The reading is the last API response's: once its window has reset, nothing of it is used.
   if (resetsInMs <= 0) return { percent: 0 }
-  const elapsed = (100 * (WINDOWS[kind] - resetsInMs)) / WINDOWS[kind]
+  const window = WINDOWS[kind]
+  if (window === undefined) return { percent: found.percentUsed, resetsInMs }
+  const elapsed = (100 * (window - resetsInMs)) / window
   return { percent: found.percentUsed, pace: elapsed - found.percentUsed, resetsInMs }
 }
 
@@ -225,7 +358,44 @@ function snapshot(usage: SessionUsage, now: number): Usage {
     context: readContext(usage),
     session: readLimit(usage, 'five_hour', now),
     week: readLimit(usage, 'seven_day', now),
+    spend: readLimit(usage, 'spend_limit', now),
   }
+}
+
+// ── Today's cost ──────────────────────────────────────────────────────────────────────────────
+
+/** Each session's cost today: what it had cost when the day (or the session) began, and now. */
+type Daily = { date: string; sessions: Record<string, { start: number; usd: number }> }
+
+let sessionId: string | undefined
+
+/**
+ * Adds this session's cost to today's record in the store, which every session shares, and
+ * returns the day's total. A session begun before today counts from its first reading of the day;
+ * a /clear, which starts the session's cost over, keeps what was spent before it.
+ */
+async function dailyCost($: EngineInterface, usage: SessionUsage, now: number): Promise<number | undefined> {
+  if (usage.cost === undefined) return undefined
+  sessionId ??= await $.session.id().catch(() => undefined)
+  if (!sessionId) return undefined
+  const today = dayOf(now)
+  const stored = (await $.store.get(DAILY_KEY).catch(() => undefined)) as Daily | undefined
+  const day: Daily =
+    stored && stored.date === today && stored.sessions && typeof stored.sessions === 'object'
+      ? stored
+      : { date: today, sessions: {} }
+  const usd = usage.cost.usd
+  const was = day.sessions[sessionId]
+  let mine = was ?? { start: dayOf(usage.startedAt) === today ? 0 : usd, usd }
+  if (usd < mine.usd) mine = { start: mine.start - mine.usd, usd }
+  else mine = { start: mine.start, usd }
+  if (!was || was.usd !== mine.usd || was.start !== mine.start || day !== stored) {
+    await $.store.set(DAILY_KEY, { date: today, sessions: { ...day.sessions, [sessionId]: mine } }).catch(() => undefined)
+  }
+  const others = Object.entries(day.sessions).filter(([id]) => id !== sessionId)
+  const spent = (entry: { start: number; usd: number }) =>
+    typeof entry?.usd === 'number' && typeof entry.start === 'number' ? Math.max(0, entry.usd - entry.start) : 0
+  return others.reduce((sum, [, entry]) => sum + spent(entry), spent(mine))
 }
 
 /** `/c/Users/me` (Git Bash) → `C:/Users/me`; backslashes become slashes. */
@@ -265,9 +435,18 @@ async function writeLimitsFile($: EngineInterface, usage: SessionUsage, now: num
 /** Set by register: the options /config gave; the ⚙ overrides come on top, from the state. */
 let configuredOptions: Options = DEFAULTS
 
+/** The options as they stand: /config's at the start, its changes since, then the ⚙ switches. */
+function mergeOptions(config: ConfigValues | undefined, overrides: Overrides | undefined): Options {
+  return { ...readOptions({ ...configuredOptions, ...(config ?? {}) }), ...(overrides ?? {}) }
+}
+
 async function currentOptions($: EngineInterface): Promise<Options> {
-  const { value } = await $.state.get({ plugin: 'better-hud', key: 'overrides' } as const).catch(() => ({ value: undefined }))
-  return { ...configuredOptions, ...(value ?? {}) }
+  const none = { value: undefined }
+  const [{ value: config }, { value: overrides }] = await Promise.all([
+    $.state.get({ plugin: 'better-hud', key: 'config' } as const).catch(() => none),
+    $.state.get({ plugin: 'better-hud', key: 'overrides' } as const).catch(() => none),
+  ])
+  return mergeOptions(config, overrides)
 }
 
 const ALERT_AT = [80, 90]
@@ -288,6 +467,7 @@ function limitAlerts(before: Usage | null, after: Usage, o: Options): string[] {
   }
   check(o.fiveHourLabel, before.session, after.session)
   check(o.weekLabel, before.week, after.week)
+  check('Plafond', before.spend, after.spend)
   return alerts
 }
 
@@ -311,14 +491,24 @@ function refreshUsage($: EngineInterface): Promise<void> {
       readAgain = false
       try {
         const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
-        const after = snapshot(usage, now)
+        const daily = await dailyCost($, usage, now).catch(() => undefined)
+        const threshold = usage.context.window > 0 ? await compactThreshold($, now).catch(() => undefined) : undefined
+        const after: Usage = {
+          ...snapshot(usage, now),
+          ...(daily !== undefined ? { daily } : {}),
+          ...(threshold !== undefined ? { compactAt: threshold } : {}),
+        }
         let before: Usage | null = null
+        // The same figures again leave the band as it is: nothing to redraw.
+        const same = (a: Usage | null) => a !== null && JSON.stringify(a) === JSON.stringify(after)
         await update($, usageAtom, previous => {
           before = previous
-          return after
+          return same(previous) ? previous : after
         })
         await alertLimits($, before, after)
+        await noteSample($, after, now).catch(() => undefined)
         await writeLimitsFile($, usage, now)
+        await refreshDetail($)
       } catch {
         // The band keeps its last reading.
       }
@@ -327,6 +517,120 @@ function refreshUsage($: EngineInterface): Promise<void> {
     reading = undefined
   })
   return reading
+}
+
+const HISTORY_SPAN = 5 * HOUR
+const SAMPLE_MS = 5 * 60_000
+
+/**
+ * Keeps a reading of the 5-hour limit every 5 minutes, or sooner when it moved by a point or more,
+ * over the last 5 hours. The store shares it across sessions, so a new one starts with its curve.
+ */
+async function noteSample($: EngineInterface, usage: Usage, now: number) {
+  const percent = usage.session?.percent
+  if (percent === undefined) return
+  let changed = false
+  const samples = await update($, historyAtom, samples => {
+    const kept = samples.filter(sample => now - sample.at < HISTORY_SPAN)
+    const last = kept[kept.length - 1]
+    const isDue = !last || now - last.at >= SAMPLE_MS || (Math.abs(percent - last.p) >= 1 && now - last.at >= 60_000)
+    if (!isDue && kept.length === samples.length) return samples
+    changed = true
+    return isDue ? [...kept, { at: now, p: percent }] : kept
+  })
+  if (changed) await $.store.set(HISTORY_KEY, samples).catch(() => undefined)
+}
+
+async function restoreHistory($: EngineInterface) {
+  const stored = await $.store.get(HISTORY_KEY).catch(() => undefined)
+  if (!Array.isArray(stored)) return
+  const samples = stored.filter(
+    (sample): sample is Sample => typeof sample?.at === 'number' && typeof sample?.p === 'number',
+  )
+  await update($, historyAtom, () => samples)
+}
+
+// ── Where auto-compaction runs ──
+
+let compactCheckedAt = 0
+let compactAt: number | undefined
+const COMPACT_CHECK_MS = 5 * 60_000
+
+/** Read from the breakdown, counted locally; again every 5 minutes, or when the model changes. */
+async function compactThreshold($: EngineInterface, now: number) {
+  if (now - compactCheckedAt < COMPACT_CHECK_MS) return compactAt
+  compactCheckedAt = now
+  const usage = await $.session.usage({ breakdown: 'summary' }).catch(() => undefined)
+  const breakdown = usage?.context.breakdown
+  compactAt = breakdown?.isAutoCompactEnabled ? breakdown.autoCompactThreshold : undefined
+  return compactAt
+}
+
+let soon: Timer | undefined
+
+/**
+ * A read shortly after: the end of a turn and the engine's measure come together, and make one
+ * read between them rather than two.
+ */
+function refreshSoon($: EngineInterface) {
+  if (soon) return
+  soon = $.clock.after(250, () => {
+    soon = undefined
+    void refreshUsage($)
+  })
+}
+
+let usageTimer: Timer | undefined
+
+function scheduleUsage($: EngineInterface, seconds: number) {
+  usageTimer?.cancel()
+  usageTimer = $.clock.every(seconds * 1000, () => refreshUsage($))
+}
+
+// ── Context window by category ────────────────────────────────────────────────────────────────
+
+/** Reads the breakdown /context shows, counted locally (`summary`): it sends no request. */
+async function loadDetail($: EngineInterface) {
+  const usage = await $.session.usage({ breakdown: 'summary' }).catch(() => undefined)
+  const breakdown = usage?.context.breakdown
+  const detail: ContextDetail | null = breakdown
+    ? {
+        rows: breakdown.categories
+          .filter(row => row.kind !== 'deferred' && row.tokens > 0)
+          .map(row => ({ name: row.name, tokens: row.tokens, kind: row.kind as 'used' | 'free' | 'buffer' })),
+        max: breakdown.rawMaxTokens,
+        compactAt: breakdown.isAutoCompactEnabled ? breakdown.autoCompactThreshold : undefined,
+      }
+    : null
+  await update($, contextDetailAtom, previous =>
+    JSON.stringify(previous) === JSON.stringify(detail) ? previous : detail,
+  )
+}
+
+/** Keeps the breakdown current while it is open. */
+async function refreshDetail($: EngineInterface) {
+  const { value: isOpen } = await $.state.get({ plugin: 'better-hud', key: 'contextOpen' } as const)
+  if (isOpen) await loadDetail($)
+}
+
+async function toggleDetail($: EngineInterface) {
+  const isOpen = await update($, contextOpenAtom, open => !open)
+  if (isOpen) await loadDetail($)
+}
+
+/** Messages 45k 22 % · Outils système 12k 6 % · … then the free space and when it compacts. */
+function detailParts(detail: ContextDetail) {
+  const share = (tokens: number) => (detail.max > 0 ? ` ${Math.round((100 * tokens) / detail.max)}%` : '')
+  const used = detail.rows
+    .filter(row => row.kind === 'used')
+    .sort((a, b) => b.tokens - a.tokens)
+    .map(row => `${row.name} ${kilo(row.tokens)}${share(row.tokens)}`)
+  const free = detail.rows.find(row => row.kind === 'free')
+  const rest = [
+    ...(free ? [`libre ${kilo(free.tokens)}`] : []),
+    ...(detail.compactAt ? [`compactage à ${kilo(detail.compactAt)}`] : []),
+  ]
+  return { used, rest }
 }
 
 // ── Settings ──────────────────────────────────────────────────────────────────────────────────
@@ -339,7 +643,7 @@ function refreshUsage($: EngineInterface): Promise<void> {
 async function setSwitch($: EngineInterface, field: Switch, value: boolean) {
   const current = await update($, overridesAtom, overrides => ({ ...overrides, [field]: value }))
   const rows = await $.config.list().catch(() => [])
-  const row = rows.find(item => item.key.startsWith(PLUGIN) && item.key.endsWith(`.${field}`))
+  const row = rows.find(item => isOurs(item.provider?.plugin, item.key) && item.key.endsWith(`.${field}`))
   const written = row ? !(await $.config.set({ key: row.key, value }).catch(() => ({ deny: true }))).deny : false
   const kept: Overrides = { ...current }
   if (written) delete kept[field]
@@ -350,7 +654,21 @@ async function setSwitch($: EngineInterface, field: Switch, value: boolean) {
   if (!saved && !written) await $.ui.toast('Better HUD : réglage non enregistré')
 }
 
+const nextStyle = (style: Style) => STYLES[(STYLES.indexOf(style) + 1) % STYLES.length]!
+
+/** The ⚙ row's Style button and /hud style: like a switch, a choice of three. */
+async function setStyle($: EngineInterface, style: Style) {
+  const current = await update($, overridesAtom, overrides => ({ ...overrides, style }))
+  const rows = await $.config.list().catch(() => [])
+  const row = rows.find(item => isOurs(item.provider?.plugin, item.key) && item.key.endsWith('.style'))
+  const written = row ? !(await $.config.set({ key: row.key, value: style }).catch(() => ({ deny: true }))).deny : false
+  const kept: Overrides = { ...current }
+  if (written) delete kept.style
+  await $.store.set(STORE_KEY, kept).catch(() => undefined)
+}
+
 async function restoreSwitches($: EngineInterface) {
+  if ((await $.store.get(HIDDEN_KEY).catch(() => undefined)) === true) await update($, hiddenAtom, () => true)
   const stored = await $.store.get(STORE_KEY).catch(() => undefined)
   if (!stored || typeof stored !== 'object') return
   const restored: Overrides = {}
@@ -358,7 +676,86 @@ async function restoreSwitches($: EngineInterface) {
     const value = (stored as Record<string, unknown>)[field]
     if (typeof value === 'boolean') restored[field] = value
   }
+  const style = (stored as Record<string, unknown>).style
+  if (STYLES.includes(style as Style)) restored.style = style as Style
   await update($, overridesAtom, () => restored)
+}
+
+/** A /config row of this mod: owned by it, or keyed `better-hud.<field>` (`better-hud@…` too). */
+const isOurs = (plugin: string | undefined, key: string) =>
+  plugin === PLUGIN || plugin?.startsWith(`${PLUGIN}@`) === true || /^better-hud[.@]/.test(key)
+
+/**
+ * A /config change applies at once: its value joins the session's, and a ⚙ switch of the same
+ * option steps aside for it. The refresh interval starts over at its new pace.
+ */
+async function configChanged($: EngineInterface, key: string, value: unknown) {
+  const field = key.slice(key.lastIndexOf('.') + 1)
+  if (!(field in DEFAULTS) || typeof value !== typeof DEFAULTS[field as keyof Options]) return
+  const config = await update($, configAtom, config => ({ ...config, [field]: value as boolean | string | number }))
+  await update($, overridesAtom, overrides => {
+    if (!(field in overrides)) return overrides
+    const { [field as keyof Overrides]: _dropped, ...rest } = overrides
+    return rest
+  })
+  if (field === 'refreshSeconds') scheduleUsage($, mergeOptions(config, {}).refreshSeconds)
+}
+
+// ── /hud ──────────────────────────────────────────────────────────────────────────────────────
+
+async function setHidden($: EngineInterface, hidden: boolean) {
+  await update($, hiddenAtom, () => hidden)
+  await $.store.set(HIDDEN_KEY, hidden).catch(() => undefined)
+}
+
+/** Accents and case aside: `modele` finds Modèle. */
+const plain = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+
+const HUD_HELP = [
+  '/hud            affiche ou masque le bandeau',
+  '/hud on | off   l’affiche ou le masque',
+  '/hud <option> on | off   par exemple /hud chrono off',
+  '/hud style [standard|minimal|neon]   change de style',
+  '/hud list       l’état de chaque option',
+].join('\n')
+
+/** `/hud`, `/hud on|off`, `/hud <option> on|off`, `/hud list`. */
+async function runHud($: EngineInterface, args: string): Promise<string> {
+  const words = args.trim().split(/\s+/).filter(Boolean)
+  const state = (word: string | undefined) =>
+    word && /^(on|oui|1|true)$/i.test(word) ? true : word && /^(off|non|0|false)$/i.test(word) ? false : undefined
+  if (words.length === 0) {
+    const hidden = await update($, hiddenAtom, hidden => !hidden)
+    await $.store.set(HIDDEN_KEY, hidden).catch(() => undefined)
+    return hidden ? 'Better HUD masqué. /hud pour le réafficher.' : 'Better HUD affiché.'
+  }
+  if (words.length === 1 && state(words[0]) !== undefined) {
+    const shown = state(words[0])!
+    await setHidden($, !shown)
+    return shown ? 'Better HUD affiché.' : 'Better HUD masqué. /hud on pour le réafficher.'
+  }
+  const o = await currentOptions($)
+  if (words.length === 1 && /^(list|liste|status|etat|état)$/i.test(words[0]!)) {
+    return [...SWITCHES.map(([field, label]) => `${o[field] ? '✓' : '·'} ${label}`), `Style : ${STYLE_LABEL[o.style]}`].join('\n')
+  }
+  if (plain(words[0]!) === 'style') {
+    const wanted = words[1] ? STYLES.find(style => plain(STYLE_LABEL[style]) === plain(words[1]!) || style === plain(words[1]!)) : nextStyle(o.style)
+    if (!wanted) return `Style inconnu : ${words[1]}. Styles : ${STYLES.map(style => STYLE_LABEL[style]).join(', ')}`
+    await setStyle($, wanted)
+    return `Style : ${STYLE_LABEL[wanted]}`
+  }
+  const value = state(words[words.length - 1])
+  const name = plain(words.slice(0, value === undefined ? undefined : -1).join(' '))
+  const found = SWITCHES.find(([field, label]) => plain(label) === name || plain(field) === name)
+  if (!found) return `Option inconnue : ${name || args.trim()}\n${HUD_HELP}`
+  const [field, label] = found
+  const next = value ?? !o[field]
+  await setSwitch($, field, next)
+  return `${label} : ${next ? 'affiché' : 'masqué'}`
 }
 
 // ── Task list ─────────────────────────────────────────────────────────────────────────────────
@@ -500,6 +897,44 @@ async function pollAgents($: EngineInterface) {
     const next = [...byId.values()]
     return sameItems(next, items) ? items : next
   })
+  await syncGlide($).catch(() => undefined)
+}
+
+const AGENT_IDLE_MS = 30_000
+let lastPoll = 0
+
+/**
+ * The 5 s poll asks $.agent.list() only while a subagent is known to run; otherwise every 30 s,
+ * in case one started unseen. A new one is seen at once from its Agent call or its first turn.
+ */
+async function pollIfNeeded($: EngineInterface) {
+  const [{ value: items = [] }, now] = await Promise.all([
+    $.state.get({ plugin: 'better-hud', key: 'agents' } as const),
+    $.clock.now(),
+  ])
+  const isRunning = items.some(item => item.kind !== 'job' && !item.isDone)
+  if (!isRunning && now - lastPoll < AGENT_IDLE_MS) return
+  lastPoll = now
+  await pollAgents($)
+}
+
+/** A press on a running item: a subagent's transcript comes into view. */
+async function openItem($: EngineInterface, item: AgentItem) {
+  const { deny } = await $.ui.view({ agentId: item.id }).catch(() => ({ deny: 'indisponible' }))
+  if (deny) $.ui.toast(`Better HUD · impossible d’ouvrir « ${shorten(item.label)} » : ${deny}`, { timeoutMs: 6000 })
+}
+
+/** A press on ■: the item is stopped as TaskStop stops it, its permission asked as usual. */
+async function stopItem($: EngineInterface, item: AgentItem) {
+  const result = await $.tool
+    .call({ tool: 'TaskStop', task_id: item.id } as never)
+    .catch((error: unknown) => ({ deny: String(error) }))
+  const refused = (result as { deny?: string }).deny ?? ((result as { isError?: boolean }).isError ? 'refusé' : undefined)
+  if (refused) {
+    $.ui.toast(`Better HUD · « ${shorten(item.label)} » n’a pas pu être arrêté : ${refused}`, { timeoutMs: 6000 })
+    return
+  }
+  await jobsEnded($, [item.id])
 }
 
 async function jobStarted($: EngineInterface, id: string, label: string) {
@@ -591,6 +1026,8 @@ function fadeOut($: EngineInterface, key: keyof Leaving, clear: () => Promise<un
     void clear()
       .catch(() => undefined)
       .then(() => setLeaving($, key, 0))
+      .then(() => syncGlide($))
+      .catch(() => undefined)
   })
 }
 
@@ -613,6 +1050,7 @@ const KIND_LABEL: Record<Recent['kind'], string> = {
   agent: 'Agent',
   connector: 'Connecteur',
   tool: 'Outil chargé',
+  error: '✖ Erreur',
 }
 
 type Found = Omit<Recent, 'at'>
@@ -683,15 +1121,24 @@ function usedBy(tool: string, input: Fields, output: Fields): Found[] {
   ]
 }
 
-/** Shows each item for RECENT_MS after its last use; a new use starts its time again. */
+/**
+ * Shows each item for RECENT_MS after its last use; a new use starts its time again. A new item
+ * comes in as it goes out, in steps, from faint to full.
+ */
 async function noteUsed($: EngineInterface, found: readonly Found[]) {
   if (found.length === 0) return
   const now = await $.clock.now()
   const keys = new Set(found.map(item => item.key))
-  const items = await update($, recentAtom, items => [
-    ...items.filter(item => !keys.has(item.key) && now - item.at < RECENT_MS),
-    ...found.map(item => ({ ...item, at: now, fade: 0 })),
-  ])
+  const items = await update($, recentAtom, items => {
+    const shown = new Map(items.filter(item => now - item.at < RECENT_MS).map(item => [item.key, item]))
+    return [
+      ...[...shown.values()].filter(item => !keys.has(item.key)),
+      ...found.map(item => {
+        const since = shown.get(item.key)?.since ?? now
+        return { ...item, at: now, since, fade: recentFade(0, now - since) }
+      }),
+    ]
+  })
   scheduleRecent($, items, now)
 }
 
@@ -707,14 +1154,26 @@ function scheduleRecent($: EngineInterface, items: readonly Recent[], now: numbe
       const at = item.at + RECENT_MS - step * FADE_STEP_MS
       if (at > now && at < next) next = at
     }
+    for (let step = 1; step <= APPEAR_STEPS; step++) {
+      const at = (item.since ?? item.at) + step * APPEAR_STEP_MS
+      if (at > now && at < next) next = at
+    }
   }
   if (next !== Infinity) recentTimer = $.clock.after(next - now, () => void pruneRecent($))
 }
 
-/** 0 while an item is fresh, then 1, 2… over its last FADE_STEPS steps. */
-function recentFade(age: number) {
+/** Its first APPEAR_STEPS steps, an item comes in: from faint (3) to full (0). */
+const APPEAR_STEPS = 3
+const APPEAR_STEP_MS = 150
+
+const appearFade = (shownFor: number) =>
+  shownFor < APPEAR_STEPS * APPEAR_STEP_MS ? APPEAR_STEPS - Math.floor(shownFor / APPEAR_STEP_MS) : 0
+
+/** 0 while an item is fresh, then 1, 2… over its last FADE_STEPS steps; faint as it comes in. */
+function recentFade(age: number, shownFor = age) {
   const left = RECENT_MS - age
-  return left > FADE_STEPS * FADE_STEP_MS ? 0 : FADE_STEPS - Math.floor((left - 1) / FADE_STEP_MS)
+  const out = left > FADE_STEPS * FADE_STEP_MS ? 0 : FADE_STEPS - Math.floor((left - 1) / FADE_STEP_MS)
+  return Math.max(out, appearFade(shownFor))
 }
 
 async function pruneRecent($: EngineInterface) {
@@ -724,12 +1183,129 @@ async function pruneRecent($: EngineInterface) {
     const kept = items
       .filter(item => now - item.at < RECENT_MS)
       .map(item => {
-        const fade = recentFade(now - item.at)
+        const fade = recentFade(now - item.at, now - (item.since ?? item.at))
         return (item.fade ?? 0) === fade ? item : { ...item, fade }
       })
     return kept.length === items.length && kept.every((item, i) => item === items[i]) ? items : kept
   })
   scheduleRecent($, kept, now)
+}
+
+// ── Errors, permissions and the model ─────────────────────────────────────────────────────────
+
+/** Bash; a connector's tool as `beeper · search`. */
+function toolLabel(tool: string) {
+  const mcp = mcpName(tool)
+  if (mcp) return `${mcp.server ?? 'connecteur'} · ${mcp.tool}`
+  return tool.startsWith('mcp__') ? tool.replace(/^mcp__[^_]+__/, '') : tool
+}
+
+/** A tool that answered with an error: shown for 15 s, as the Chargés line's items are. */
+function errorFound(tool: string, text: string | undefined): Found {
+  const message = text ? shorten(oneLine(text.replace(/<\/?[a-z_]+>/gi, ' '))) : undefined
+  return { key: `error:${tool}`, kind: 'error', name: toolLabel(tool), detail: message || undefined }
+}
+
+async function permissionAsked($: EngineInterface, tool: string) {
+  const at = await $.clock.now()
+  await update($, waitingAtom, () => ({ tool: toolLabel(tool), at, fade: APPEAR_STEPS }))
+  for (let step = 1; step <= APPEAR_STEPS; step++) {
+    $.clock.after(step * APPEAR_STEP_MS, () =>
+      void update($, waitingAtom, waiting =>
+        waiting && waiting.at === at ? { ...waiting, fade: APPEAR_STEPS - step } : waiting,
+      ),
+    )
+  }
+}
+
+/** The dialog answered: with a tool named, only when it was that tool's. */
+async function permissionDone($: EngineInterface, tool?: string) {
+  const label = tool === undefined ? undefined : toolLabel(tool)
+  await update($, waitingAtom, waiting => (waiting === null || (label !== undefined && waiting.tool !== label) ? waiting : null))
+}
+
+let lastModel: ModelInfo = {}
+
+/** The main loop's model and effort, from each request; written only when one changes. */
+async function noteModel($: EngineInterface, model: string | undefined, effort: unknown) {
+  const level = typeof effort === 'string' ? effort : typeof effort === 'number' ? `${effort}` : undefined
+  const next: ModelInfo = { model: model || lastModel.model, effort: level }
+  if (next.model === lastModel.model && next.effort === lastModel.effort) return
+  if (next.model !== lastModel.model) compactCheckedAt = 0
+  lastModel = next
+  await update($, modelAtom, () => next)
+}
+
+function modelText(info: ModelInfo) {
+  if (!info.model) return undefined
+  return `${modelName(info.model)}${info.effort ? ` · ${info.effort}` : ''}`
+}
+
+// ── Bars that glide ──────────────────────────────────────────────────────────────────────────
+
+const GLIDE_MS = 120
+const GLIDE_STEPS = 3
+const glideTarget: Glide = {}
+const glideTimer: Partial<Record<keyof Glide, Timer>> = {}
+
+/**
+ * A progress bar moves to its new share in GLIDE_STEPS steps rather than in one jump. The first
+ * time a row shows, its bar takes its share at once.
+ */
+function glide($: EngineInterface, key: keyof Glide, target: number, shown: number | undefined) {
+  glideTarget[key] = target
+  if (shown === undefined) {
+    void update($, glideAtom, glide => (glide[key] === target ? glide : { ...glide, [key]: target }))
+    return
+  }
+  if (shown === target || glideTimer[key]) return
+  const step = Math.max(1, Math.ceil(Math.abs(target - shown) / GLIDE_STEPS))
+  const stop = () => {
+    glideTimer[key]?.cancel()
+    glideTimer[key] = undefined
+  }
+  glideTimer[key] = $.clock.every(GLIDE_MS, () => {
+    void update($, glideAtom, glide => {
+      const now = glide[key]
+      const goal = glideTarget[key]
+      if (now === undefined || goal === undefined || now === goal) {
+        stop()
+        return glide
+      }
+      const value = now < goal ? Math.min(goal, now + step) : Math.max(goal, now - step)
+      if (value === goal) stop()
+      return { ...glide, [key]: value }
+    })
+  })
+}
+
+/**
+ * After a change to the task list or the background work: each bar sets off toward its new share.
+ * Drawing is pure, so this runs from the events that change them, never from the drawing.
+ */
+async function syncGlide($: EngineInterface) {
+  const [{ value: tasks = [] }, { value: agents = [] }, { value: shown = {} }] = await Promise.all([
+    $.state.get({ plugin: 'better-hud', key: 'tasks' } as const),
+    $.state.get({ plugin: 'better-hud', key: 'agents' } as const),
+    $.state.get({ plugin: 'better-hud', key: 'glide' } as const),
+  ])
+  for (const key of ['tasks', 'agents'] as const) {
+    const meter = meters(tasks, agents, false).find(row => row.key === key)
+    if (meter) glide($, key, meter.percent, shown[key])
+    else if (shown[key] !== undefined) forget($, key)
+  }
+}
+
+/** A row gone: its next showing starts from its own share. */
+function forget($: EngineInterface, key: keyof Glide) {
+  glideTimer[key]?.cancel()
+  glideTimer[key] = undefined
+  delete glideTarget[key]
+  void update($, glideAtom, glide => {
+    if (glide[key] === undefined) return glide
+    const { [key]: _gone, ...rest } = glide
+    return rest
+  })
 }
 
 // ── Turn timer ────────────────────────────────────────────────────────────────────────────────
@@ -791,6 +1367,10 @@ async function resetBand($: EngineInterface) {
     update($, recentAtom, () => []),
     update($, leavingAtom, () => ({ tasks: 0, agents: 0 })),
     update($, turnAtom, () => ({})),
+    update($, waitingAtom, () => null),
+    update($, contextDetailAtom, () => null),
+    update($, contextOpenAtom, () => false),
+    update($, glideAtom, () => ({})),
   ])
 }
 
@@ -831,36 +1411,99 @@ function clampFill(percent: number, width: number) {
   return Math.max(0, Math.min(width, Math.round((percent * width) / 100)))
 }
 
-function barImage(percent: number, color: string, width: number, fade = 0) {
+type BarLook = { fade?: number; gradient?: boolean; marker?: number }
+
+/**
+ * A bar: its track, then its fill, in a gradient from green to its color when asked; `marker` is
+ * a share (0 to 100) drawn as a thin upright line: the time gone in a limit's window.
+ */
+function barImage(percent: number, color: string, width: number, look: BarLook = {}) {
   const fill = clampFill(percent, width)
   const r = BAR_HEIGHT / 2
-  const opacity = BAR_OPACITY[Math.min(fade, FADE_STEPS)]
+  const opacity = BAR_OPACITY[Math.min(look.fade ?? 0, FADE_STEPS)]
+  const id = `hud-bar-${color.slice(1)}-${width}-${fill}`
+  const isGradient = look.gradient === true && color !== C.ok
+  const paint = isGradient ? `url(#${id})` : color
+  const defs = isGradient
+    ? `<defs><linearGradient id="${id}" x1="0" x2="${width}" y1="0" y2="0" gradientUnits="userSpaceOnUse">` +
+      `<stop offset="0" stop-color="${C.ok}"/><stop offset="1" stop-color="${color}"/></linearGradient></defs>`
+    : ''
+  const marker =
+    look.marker !== undefined && look.marker > 0 && look.marker < 100
+      ? `<rect x="${Math.min(width - 2, Math.max(0, (look.marker * width) / 100 - 1))}" width="2" height="${BAR_HEIGHT}" fill="${C.marker}" fill-opacity="0.9"/>`
+      : ''
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${BAR_HEIGHT}" viewBox="0 0 ${width} ${BAR_HEIGHT}" opacity="${opacity}">` +
-    `<rect width="${width}" height="${BAR_HEIGHT}" rx="${r}" fill="${COLOR.track}" fill-opacity="0.25"/>` +
-    `<rect width="${fill}" height="${BAR_HEIGHT}" rx="${r}" fill="${color}"/></svg>`
+    defs +
+    `<rect width="${width}" height="${BAR_HEIGHT}" rx="${r}" fill="${C.track}" fill-opacity="0.25"/>` +
+    `<rect width="${fill}" height="${BAR_HEIGHT}" rx="${r}" fill="${paint}"/>${marker}</svg>`
   )
 }
 
+const SPARK_WIDTH = 44
+const SPARK_HEIGHT = 14
+const SPARK_CELLS = 8
+const SPARK_CHARS = '▁▂▃▄▅▆▇█'
+
+/** The last 5 hours of the 5-hour limit, as a line from 0 to 100 %. */
+function sparkImage(samples: readonly Sample[], color: string, now: number) {
+  const x = (at: number) => (SPARK_WIDTH * (1 - (now - at) / HISTORY_SPAN)).toFixed(1)
+  const y = (p: number) => (SPARK_HEIGHT - 1 - ((SPARK_HEIGHT - 2) * Math.min(100, Math.max(0, p))) / 100).toFixed(1)
+  const points = samples.map(sample => `${x(sample.at)},${y(sample.p)}`).join(' ')
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${SPARK_WIDTH}" height="${SPARK_HEIGHT}" viewBox="0 0 ${SPARK_WIDTH} ${SPARK_HEIGHT}">` +
+    `<line x1="0" y1="${SPARK_HEIGHT - 0.5}" x2="${SPARK_WIDTH}" y2="${SPARK_HEIGHT - 0.5}" stroke="${C.track}" stroke-opacity="0.4"/>` +
+    `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`
+  )
+}
+
+/** The same curve in the terminal: one block per 37 minutes or so, its height the highest reading. */
+function sparkCells(samples: readonly Sample[], now: number) {
+  const cells: Array<number | undefined> = Array.from({ length: SPARK_CELLS }, () => undefined)
+  for (const sample of samples) {
+    const index = Math.min(SPARK_CELLS - 1, Math.floor((SPARK_CELLS * (HISTORY_SPAN - (now - sample.at))) / HISTORY_SPAN))
+    if (index < 0) continue
+    cells[index] = Math.max(cells[index] ?? 0, sample.p)
+  }
+  let last: number | undefined
+  return cells
+    .map(value => {
+      last = value ?? last
+      if (last === undefined) return ' '
+      return SPARK_CHARS[Math.min(SPARK_CHARS.length - 1, Math.floor((last / 100) * SPARK_CHARS.length))]
+    })
+    .join('')
+}
+
 /** The context window: a pill with the token count inside. */
-function pillImage(context: NonNullable<Usage['context']>, width: number) {
+function pillImage(context: NonNullable<Usage['context']>, width: number, compactAt?: number) {
   const fill = clampFill(context.percent, width)
+  const at = compactAt && context.window > 0 ? Math.round((compactAt * width) / context.window) : undefined
+  const threshold =
+    at !== undefined && at > 2 && at < width - 2
+      ? `<rect x="${at - 1}" width="2" height="${PILL_HEIGHT}" fill="${C.warn}" fill-opacity="0.9"/>`
+      : ''
   const r = PILL_HEIGHT / 2
   const clip = `hud-pill-${width}-${fill}`
-  const back = `<rect width="${width}" height="${PILL_HEIGHT}" fill="${COLOR.pill}"/>`
+  const back = `<rect width="${width}" height="${PILL_HEIGHT}" fill="${C.pill}"/>`
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${PILL_HEIGHT}" viewBox="0 0 ${width} ${PILL_HEIGHT}">` +
     `<defs><clipPath id="${clip}"><rect width="${width}" height="${PILL_HEIGHT}" rx="${r}"/></clipPath></defs>` +
-    `<g clip-path="url(#${clip})">${back}<rect width="${fill}" height="${PILL_HEIGHT}" fill="${COLOR.pillFill}"/></g>` +
+    `<g clip-path="url(#${clip})">${back}<rect width="${fill}" height="${PILL_HEIGHT}" fill="${C.pillFill}"/>${threshold}</g>` +
     `<text x="${width / 2}" y="11.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, system-ui, sans-serif" ` +
     `font-size="10.5" font-weight="700" fill="#ffffff" stroke="#000000" stroke-opacity="0.35" stroke-width="2" paint-order="stroke">` +
     `${contextText(context)}</text></svg>`
   )
 }
 
-function cells(percent: number, count: number) {
+/** A terminal bar; `marker`, a share drawn as │ in its cell (the time gone, or where it compacts). */
+function cells(percent: number, count: number, marker?: number) {
   const fill = clampFill(percent, count)
-  return '█'.repeat(fill) + '░'.repeat(count - fill)
+  const bar = [...('█'.repeat(fill) + '░'.repeat(count - fill))]
+  if (marker !== undefined && marker > 0 && marker < 100 && count >= 4) {
+    bar[Math.min(count - 1, Math.floor((marker * count) / 100))] = '│'
+  }
+  return bar.join('')
 }
 
 type Meter = {
@@ -871,6 +1514,8 @@ type Meter = {
   percent: number
   running: number
   detail?: string
+  /** The running items a press opens or stops, in place of `detail`'s text. */
+  items?: AgentItem[]
   fade?: number
 }
 
@@ -903,6 +1548,7 @@ function meters(tasks: TaskItem[], agents: AgentItem[], fullLabels: boolean): Me
       percent: ratio(done, agents.length),
       running: live.length,
       detail: label(detail),
+      items: (fullLabels ? live : live.slice(0, 1)).map(item => ({ ...item, label: label(item.label) ?? '' })),
     })
   }
   return list
@@ -919,27 +1565,67 @@ export const register: Register = (on, rawOptions) => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     await restoreSwitches($)
+    await restoreHistory($)
     void refreshUsage($)
     void pollAgents($)
-    $.clock.every(configured.refreshSeconds * 1000, () => refreshUsage($))
-    $.clock.every(AGENT_POLL_MS, () => {
-      void pollAgents($)
-      void pruneRecent($)
-    })
+    void $.session
+      .model()
+      .then(model => noteModel($, model, lastModel.effort))
+      .catch(() => undefined)
+    scheduleUsage($, configured.refreshSeconds)
+    $.clock.every(AGENT_POLL_MS, () => pollIfNeeded($))
     void pruneRecent($)
+    await $.command
+      .register({ name: 'hud', description: 'Better HUD : masque ou affiche le bandeau, ou une de ses options', argumentHint: '[on|off|list|<option> on|off]', immediate: true })
+      .catch(() => undefined)
     return result
   })
+
+  on('command.run', { command: 'hud' }, async ($, e) => ({ text: await runHud($, e.args) }))
 
   // The observers below never stand in the way: on any failure the event goes on untouched.
   on('prompt.submit', async ($, e, next) => {
     const kind = e.origin?.kind
-    if (kind === 'task-notification') await jobsEnded($, endedIds(e.text))
-    else if (kind === undefined || kind === 'composer' || kind === 'bridge' || kind === 'sdk') await clearFinished($)
+    if (kind === 'task-notification') {
+      await jobsEnded($, endedIds(e.text))
+      await syncGlide($).catch(() => undefined)
+    }
+    else if (kind === undefined || kind === 'composer' || kind === 'bridge' || kind === 'sdk') {
+      await clearFinished($)
+      await permissionDone($)
+    }
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // A dialog about to ask: the band says so until the call goes on or is refused.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    await permissionAsked($, e.tool_name).catch(() => undefined)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('classic.PermissionDenied', async ($, e, next) => {
+    await permissionDone($, e.tool_name).catch(() => undefined)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('config.set', async ($, e, next) => {
+    const result = await next(e)
+    if (!result.deny && isOurs(e.provider?.plugin, e.key)) await configChanged($, e.key, result.value).catch(() => undefined)
+    return result
+  }).catch(($, e, next) => next(e))
+
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId === undefined) void noteModel($, e.model, e.effort).catch(() => undefined)
+    return yield* next(e)
+  })
+
   on('tool.call', async ($, e, next) => {
     const result = await next(e)
+    void permissionDone($, e.tool as string).catch(() => undefined)
+    const failure = result as { isError?: boolean; text?: string } | undefined
+    if (failure?.isError === true && e.agentId === undefined) {
+      await noteUsed($, [errorFound(e.tool as string, failure.text)]).catch(() => undefined)
+    }
     if (!succeeded(result)) return result
     const tool = e.tool as string
     const input = e as unknown as Fields
@@ -956,6 +1642,7 @@ export const register: Register = (on, rawOptions) => {
     } catch {
       // Tracking is best effort.
     }
+    void syncGlide($).catch(() => undefined)
     return result
   }).catch(($, e, next) => next(e))
 
@@ -969,6 +1656,7 @@ export const register: Register = (on, rawOptions) => {
   on('classic.Stop', async ($, e, next) => {
     const result = await next(e)
     if (e.background_tasks) await settleJobs($, e.background_tasks).catch(() => undefined)
+    await syncGlide($).catch(() => undefined)
     return result
   }).catch(($, e, next) => next(e))
 
@@ -981,9 +1669,12 @@ export const register: Register = (on, rawOptions) => {
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
-    void refreshUsage($)
+    refreshSoon($)
     if (e.agentId !== undefined) void pollAgents($)
-    else await turnEnded($, e.durationMs, e.usage, e.isAborted).catch(() => undefined)
+    else {
+      await turnEnded($, e.durationMs, e.usage, e.isAborted).catch(() => undefined)
+      await permissionDone($).catch(() => undefined)
+    }
     return result
   })
 
@@ -995,32 +1686,49 @@ export const register: Register = (on, rawOptions) => {
 
   on('session.measure', async ($, e, next) => {
     const result = await next(e)
-    void refreshUsage($)
-    void pollAgents($)
+    refreshSoon($)
+    void pollIfNeeded($)
     return result
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const [usage, isOpen, overrides, tasks, agents, used, leaving, turn] = await Promise.all([
-      read($, usageAtom),
-      read($, settingsOpenAtom),
-      read($, overridesAtom),
-      read($, tasksAtom),
-      read($, agentsAtom),
-      read($, recentAtom),
-      read($, leavingAtom),
-      read($, turnAtom),
-    ])
-    const o: Options = { ...configured, ...overrides }
+    const [usage, isOpen, overrides, tasks, agents, used, leaving, turn, model, waiting, contextOpen, detail, hidden, config, glideState, history] =
+      await Promise.all([
+        read($, usageAtom),
+        read($, settingsOpenAtom),
+        read($, overridesAtom),
+        read($, tasksAtom),
+        read($, agentsAtom),
+        read($, recentAtom),
+        read($, leavingAtom),
+        read($, turnAtom),
+        read($, modelAtom),
+        read($, waitingAtom),
+        read($, contextOpenAtom),
+        read($, contextDetailAtom),
+        read($, hiddenAtom),
+        read($, configAtom),
+        read($, glideAtom),
+        read($, historyAtom),
+      ])
+    if (hidden) return next(e)
+    const o = mergeOptions(config, overrides)
+    C = o.style === 'neon' ? NEON : STANDARD
+    useTheme = o.themeColors
+    const isMinimal = o.style === 'minimal'
     // A row fades only while all its work is done: one that took new work shows in full.
     const progress = (o.showProgress ? meters(tasks, agents, o.fullLabels) : []).map(meter => ({
       ...meter,
       fade: meter.percent >= 100 && meter.running === 0 ? leaving[meter.key] : 0,
     }))
-    const recent = o.showLoaded ? used : []
+    // Each bar glides to its share (syncGlide); the text says the share at once.
+    const barShare = (meter: Meter) => glideState[meter.key] ?? meter.percent
+    const recent = used.filter(item => (item.kind === 'error' ? o.showIssues : o.showLoaded))
     const timer = o.showTurn ? turnText(turn) : undefined
-    if (usage === null && progress.length === 0 && recent.length === 0 && !timer) return next(e)
+    const modelLine = o.showModel ? modelText(model) : undefined
+    const ask = o.showIssues ? waiting : null
+    if (usage === null && progress.length === 0 && recent.length === 0 && !timer && !modelLine && !ask) return next(e)
 
     const isTerminal = e.surface === 'terminal'
     // The band's own column: less than the terminal beside a docked pane.
@@ -1032,8 +1740,23 @@ export const register: Register = (on, rawOptions) => {
     if (usage && o.showWeek && usage.week) {
       chips.push({ key: 'week', label: o.weekLabel, color: usageColor(usage.week.percent), ...usage.week })
     }
+    if (usage && o.showSpend && usage.spend) {
+      chips.push({ key: 'spend', label: 'Plafond', color: usageColor(usage.spend.percent), ...usage.spend })
+    }
     const session = usage && o.showSession ? usage : undefined
     const context = session?.context
+    // Today's total, when other sessions (or this one before a /clear) add to it.
+    const daily =
+      session && o.showDaily && session.daily !== undefined && session.daily - session.cost >= 0.01 ? session.daily : undefined
+    const sessionTitle = context ? `${o.sessionLabel} ${contextOpen ? '▾' : '▸'}` : o.sessionLabel
+    // Where it compacts, as a share of the window: a mark on the context bar.
+    const compactShare =
+      context && session?.compactAt && context.window > 0 ? (100 * session.compactAt) / context.window : undefined
+    // The time gone in a limit's window, as a share: a mark on its bar.
+    const elapsed = (chip: Chip) => (chip.pace !== undefined ? chip.percent + chip.pace : undefined)
+    const curve = o.showSparkline && history.length >= 2 ? history : undefined
+    // The curve ends at its last reading, on the right.
+    const now = curve ? Math.max(...curve.map(sample => sample.at)) : 0
 
     // Each chip's words besides its bar, so the bars share what is left of the row.
     const words = (chip: Chip) => [
@@ -1041,6 +1764,7 @@ export const register: Register = (on, rawOptions) => {
       `${Math.round(chip.percent)}%`,
       ...(o.showPace && chip.pace !== undefined ? [signed(chip.pace)] : []),
       ...(o.showReset && chip.resetsInMs !== undefined ? [untilReset(chip.resetsInMs)] : []),
+      ...(curve && chip.key === 'five-hour' ? [' '.repeat(isTerminal ? SPARK_CELLS : Math.ceil(SPARK_WIDTH / DESKTOP_CELL))] : []),
     ]
     const pieces: Piece[] = chips.map(chip => ({
       text: words(chip).join(' '),
@@ -1049,18 +1773,30 @@ export const register: Register = (on, rawOptions) => {
     }))
     if (session) {
       pieces.unshift({
-        text: [o.sessionLabel, money(session.cost), isTerminal && context ? contextText(context) : ''].filter(Boolean).join(' '),
-        parts: context ? 3 : 2,
+        text: [
+          sessionTitle,
+          money(session.cost),
+          daily !== undefined ? `jour ${money(daily)}` : '',
+          isTerminal && context ? contextText(context) : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+        parts: (context ? 3 : 2) + (daily !== undefined ? 1 : 0),
         bars: context && (o.showBars || !isTerminal) ? 1 : 0,
       })
     }
+    if (modelLine) pieces.push({ text: `◆ ${modelLine}`, parts: 1, bars: 0 })
     if (timer) pieces.push({ text: `⏱ ${timer.time}${timer.rest}`, parts: 1, bars: 0 })
+    // Three zones, a thin line between them: money and context, the limits, the turn.
+    const zoneCount = [session !== undefined, chips.length > 0, modelLine !== undefined || timer !== undefined].filter(Boolean).length
+    for (let i = 1; i < zoneCount; i++) pieces.push({ text: '│', parts: 1, bars: 0 })
     // Tâches and Arrière-plan share one label width and one bar length, so their bars start and
     // end at the same place. Sized for the widest of the meters shown.
     const titleWidth = Math.max(0, ...progress.map(meter => meter.title.length))
     const meterPiece = (meter: Meter, withDetail = false): Piece[] => {
+      const stops = (meter.items?.length ?? 0) * 2
       const tail = withDetail
-        ? `${meter.running > 0 ? ` ⟳ ${meter.running} en cours` : ''}${meter.detail ? ` · ${meter.detail}` : ''}`
+        ? `${meter.running > 0 ? ` ⟳ ${meter.running} en cours` : ''}${meter.detail ? ` · ${meter.detail}` : ''}${' '.repeat(stops)}`
         : ''
       const text = `${meter.title.padEnd(titleWidth)} ${meter.percent}% ${meter.done}/${meter.total}${tail}`
       return [{ text, parts: 4, bars: 1 }]
@@ -1085,133 +1821,350 @@ export const register: Register = (on, rawOptions) => {
             onPress={() => setSwitch($, field, !o[field])}
           />
         ))}
+        <Button key="style" label={`Style : ${STYLE_LABEL[o.style]}`} onPress={() => setStyle($, nextStyle(o.style))} />
       </Box>
     )
-    const hasUsageRow = session !== undefined || chips.length > 0
-    // One line on top, words that wrap: the kind, the name, then the detail and the plugin.
-    // Each item fades on its own; the ⚡ goes with the last one.
-    const lastFade = Math.min(...recent.map(item => item.fade ?? 0))
-    const loaded = recent.length > 0 && (
-      <Text key="recent" wrap="wrap">
-        <Text color={tone(lastFade, COLOR.info)} dimColor={faint(lastFade)}>
-          ⚡
-        </Text>
-        {recent.map(item => {
-          const fade = item.fade ?? 0
-          return (
-            <Text key={item.key}>
-              <Text dimColor color={tone(fade)}>
-                {'  '}
-                {KIND_LABEL[item.kind]}{' '}
-              </Text>
-              <Text bold={fade === 0} color={tone(fade)} dimColor={faint(fade)}>
-                {item.name}
-              </Text>
-              {item.detail && (
-                <Text dimColor color={tone(fade)}>
-                  {' '}
-                  · {item.detail}
-                </Text>
-              )}
-              {item.plugin && (
-                <Text dimColor color={tone(fade)}>
-                  {' '}
-                  (plugin {item.plugin})
-                </Text>
-              )}
-            </Text>
-          )
-        })}
+    // S opens the context window by category; with no context reading, it is a plain label.
+    const sessionButton = context ? (
+      <Button key="context" label={sessionTitle} plain dimColor onPress={() => toggleDetail($)} />
+    ) : (
+      <Text key="context" dimColor>
+        {sessionTitle}
       </Text>
     )
+    const hasUsageRow = session !== undefined || chips.length > 0
+    const separator = (i: number) => (
+      <Text key={`zone-${i}`} dimColor>
+        │
+      </Text>
+    )
+    function joinZones<T>(zones: T[][]): T[] {
+      return zones.filter(zone => zone.length > 0).flatMap((zone, i) => (i === 0 ? zone : [separator(i) as T, ...zone]))
+    }
+
+    // A dialog waiting for an answer: on top, until it is answered. It comes in as the others go.
+    const askFade = ask?.fade ?? 0
+    const askLine = ask && (
+      <Text key="waiting" wrap="wrap">
+        <Text bold={askFade === 0} color={tone(askFade, ink(C.warn))} dimColor={faint(askFade)}>
+          ⚠ Permission demandée
+        </Text>
+        <Text dimColor> · </Text>
+        <Text bold={askFade === 0} color={tone(askFade)} dimColor={faint(askFade)}>
+          {ask.tool}
+        </Text>
+        <Text dimColor> · réponds à la fenêtre de dialogue</Text>
+      </Text>
+    )
+
+    // The Chargés line: one pill per item, its color by kind (skill, agent, connector, tool,
+    // error). Each fades in and out on its own; the ⚡ goes with the last one, and shows only
+    // beside what was loaded.
+    const lastFade = Math.min(...recent.map(item => item.fade ?? 0))
+    const hasLoaded = recent.some(item => item.kind !== 'error')
+    const kindColor = (kind: Recent['kind']) =>
+      ({ skill: C.info, agent: C.agent, connector: C.connector, tool: C.track, error: C.danger })[kind]
+    const bolt = hasLoaded && (
+      <Text key="bolt" color={tone(lastFade, ink(C.info))} dimColor={faint(lastFade)}>
+        ⚡
+      </Text>
+    )
+    const itemWords = (item: Recent, lead: string) => {
+      const fade = item.fade ?? 0
+      return [
+        <Text key="kind" color={tone(fade, ink(kindColor(item.kind)))} dimColor={faint(fade)}>
+          {lead}
+          {KIND_LABEL[item.kind]}{' '}
+        </Text>,
+        <Text key="name" bold={fade === 0} color={tone(fade)} dimColor={faint(fade)}>
+          {item.name}
+        </Text>,
+        item.detail && (
+          <Text key="detail" dimColor color={tone(fade)}>
+            {' '}
+            · {item.detail}
+          </Text>
+        ),
+        item.plugin && (
+          <Text key="plugin" dimColor color={tone(fade)}>
+            {' '}
+            (plugin {item.plugin})
+          </Text>
+        ),
+      ]
+    }
+    const loadedLine = recent.length > 0 && (
+      <Text key="recent" wrap="wrap">
+        {bolt}
+        {recent.map((item, index) => (
+          <Text key={item.key}>{itemWords(item, hasLoaded || index > 0 ? '  ' : '')}</Text>
+        ))}
+      </Text>
+    )
+
+    // The context window by category, under the band's row while S is open.
+    const detailRows = detail ? detailParts(detail) : undefined
+    const detailLine =
+      contextOpen && context ? (
+        <Text key="detail" wrap="wrap">
+          <Text dimColor>Contexte</Text>
+          {detailRows ? (
+            detailRows.used.map((row, i) => (
+              <Text key={`row-${i}`}>
+                {i > 0 ? ' · ' : ' '}
+                {row}
+              </Text>
+            ))
+          ) : (
+            <Text dimColor> en cours de lecture…</Text>
+          )}
+          {detailRows?.rest.map((row, i) => (
+            <Text key={`rest-${i}`} dimColor>
+              {' · '}
+              {row}
+            </Text>
+          ))}
+          {(context.percent ?? 0) >= 70 && <Text color={ink(C.warn)}> · /compact conseillé</Text>}
+        </Text>
+      ) : undefined
+
+    /** The running items of Arrière-plan: a press on a subagent opens it, ■ stops any of them. */
+    const itemControls = (meter: Meter & { fade: number }) =>
+      (meter.items ?? []).flatMap(item => [
+        <Text key={`sep-${item.id}`} dimColor color={tone(meter.fade)}>
+          {' · '}
+        </Text>,
+        item.kind === 'job' ? (
+          <Text key={`open-${item.id}`} dimColor color={tone(meter.fade)}>
+            {item.label}
+          </Text>
+        ) : (
+          <Button key={`open-${item.id}`} label={item.label} plain dimColor onPress={() => openItem($, item)} />
+        ),
+        <Text key={`gap-${item.id}`}> </Text>,
+        <Button key={`stop-${item.id}`} label="■" plain dimColor onPress={() => stopItem($, item)} />,
+      ])
+
+    // ⏱ breathes while the turn runs: full and dim by turns, each second.
+    const breathe = timer?.isRunning === true && Math.floor((turn.elapsedMs ?? 0) / 1000) % 2 === 1
 
     if (isTerminal) {
       const term: Metrics = { unit: 1, chipGap: 3, partGap: 1, frame: 0, tail: 2, min: 3, max: 40 }
       const size = barLength(columns, pieces, term)
       const meterBar = sharedBar({ ...term, max: 30 })
-      return (
-        <Box flexDirection="column">
-          {loaded}
-          {progress.length > 0 && (
-            <Box key="progress" flexDirection={o.fullLabels ? 'column' : 'row'} columnGap={3}>
-              {progress.map(meter => (
-                <Text key={meter.key} wrap="wrap">
-                  <Text dimColor color={tone(meter.fade)}>
-                    {meter.title.padEnd(titleWidth)}{' '}
-                  </Text>
-                  <Text color={tone(meter.fade, progressColor(meter.percent))} dimColor={faint(meter.fade)}>
-                    {cells(meter.percent, meterBar)}{' '}
-                  </Text>
-                  <Text bold={meter.fade === 0} color={tone(meter.fade)} dimColor={faint(meter.fade)}>
-                    {meter.percent}%
-                  </Text>
-                  <Text dimColor color={tone(meter.fade)}>
-                    {' '}
-                    {meter.done}/{meter.total}
-                  </Text>
-                  {meter.running > 0 && <Text color={COLOR.warn}> ⟳ {meter.running} en cours</Text>}
-                  {meter.detail && (
-                    <Text dimColor color={tone(meter.fade)}>
-                      {' '}
-                      · {meter.detail}
-                    </Text>
-                  )}
-                </Text>
-              ))}
-            </Box>
-          )}
-          <Box key="usage" flexDirection="row" gap={3}>
-            {session && (
-              <Text key="session">
-                <Text dimColor>{o.sessionLabel} </Text>
+      const sessionZone = session
+        ? [
+            <Box key="session" flexDirection="row">
+              {sessionButton}
+              <Text>
+                {' '}
                 {context && (
-                  <Text color={COLOR.info}>
-                    {o.showBars ? `${cells(context.percent, size)} ` : ''}
+                  <Text color={ink(C.info)}>
+                    {o.showBars ? `${cells(context.percent, size, compactShare)} ` : ''}
                     {contextText(context)}{' '}
                   </Text>
                 )}
                 <Text bold>{money(session.cost)}</Text>
+                {daily !== undefined && <Text dimColor> · jour {money(daily)}</Text>}
               </Text>
-            )}
-            {chips.map(chip => (
-              <Text key={chip.key}>
-                <Text dimColor>{chip.label} </Text>
-                {o.showBars && <Text color={chip.color}>{cells(chip.percent, size)} </Text>}
-                <Text bold>{Math.round(chip.percent)}%</Text>
-                {o.showPace && chip.pace !== undefined && <Text color={paceColor(chip.pace)}> {signed(chip.pace)}</Text>}
-                {o.showReset && chip.resetsInMs !== undefined && <Text dimColor> {untilReset(chip.resetsInMs)}</Text>}
-              </Text>
-            ))}
-            {timer && (
+            </Box>,
+          ]
+        : []
+      const limitZone = chips.map(chip => {
+        const alert = alertColor(chip.percent)
+        return (
+          <Text key={chip.key}>
+            <Text color={ink(alert)} dimColor={!alert} bold={alert !== undefined}>
+              {chip.label}{' '}
+            </Text>
+            {o.showBars && <Text color={ink(chip.color)}>{cells(chip.percent, size, elapsed(chip))} </Text>}
+            <Text bold>{Math.round(chip.percent)}%</Text>
+            {o.showPace && chip.pace !== undefined && <Text color={ink(paceColor(chip.pace))}> {signed(chip.pace)}</Text>}
+            {o.showReset && chip.resetsInMs !== undefined && <Text dimColor> {untilReset(chip.resetsInMs)}</Text>}
+            {curve && chip.key === 'five-hour' && <Text color={ink(chip.color)}> {sparkCells(curve, now)}</Text>}
+          </Text>
+        )
+      })
+      const turnZone = [
+        ...(modelLine
+          ? [
+              <Text key="model">
+                <Text color={ink(C.info)}>◆ </Text>
+                <Text>{modelLine}</Text>
+              </Text>,
+            ]
+          : []),
+        ...(timer
+          ? [
               <Text key="turn">
-                <Text color={timer.isRunning ? COLOR.info : undefined} dimColor={!timer.isRunning}>
+                <Text color={timer.isRunning ? ink(C.info) : undefined} dimColor={!timer.isRunning || breathe}>
                   ⏱{' '}
                 </Text>
                 <Text bold={timer.isRunning}>{timer.time}</Text>
                 {timer.rest && <Text dimColor>{timer.rest}</Text>}
-              </Text>
-            )}
+              </Text>,
+            ]
+          : []),
+      ]
+      return (
+        <Box flexDirection="column">
+          {askLine}
+          {loadedLine}
+          {progress.length > 0 && (
+            <Box key="progress" flexDirection={o.fullLabels ? 'column' : 'row'} columnGap={3}>
+              {progress.map(meter => (
+                <Box key={meter.key} flexDirection="row" flexWrap="wrap">
+                  <Text key="meter">
+                    <Text dimColor color={tone(meter.fade)}>
+                      {meter.title.padEnd(titleWidth)}{' '}
+                    </Text>
+                    <Text color={tone(meter.fade, ink(progressColor(meter.percent)))} dimColor={faint(meter.fade)}>
+                      {cells(barShare(meter), meterBar)}{' '}
+                    </Text>
+                    <Text bold={meter.fade === 0} color={tone(meter.fade)} dimColor={faint(meter.fade)}>
+                      {meter.percent}%
+                    </Text>
+                    <Text dimColor color={tone(meter.fade)}>
+                      {' '}
+                      {meter.done}/{meter.total}
+                    </Text>
+                    {meter.running > 0 && <Text color={ink(C.warn)}> ⟳ {meter.running} en cours</Text>}
+                    {meter.detail && !meter.items?.length && (
+                      <Text dimColor color={tone(meter.fade)}>
+                        {' '}
+                        · {meter.detail}
+                      </Text>
+                    )}
+                  </Text>
+                  {itemControls(meter)}
+                </Box>
+              ))}
+            </Box>
+          )}
+          <Box key="usage" flexDirection="row" gap={2} flexWrap="wrap">
+            {joinZones<unknown>([sessionZone, limitZone, turnZone]) as never}
             {gear}
           </Box>
+          {detailLine}
           {settings}
         </Box>
       )
     }
 
     const { Svg } = $.ui.resolve(e)
-    const frame = { borderStyle: 'round', borderDimColor: true, paddingX: 1 }
+    // The style's frame: dim (Standard), none (Minimal), or in the palette's accent (Néon).
+    const frame = isMinimal
+      ? { paddingX: 1 }
+      : o.style === 'neon'
+        ? { borderStyle: 'round', borderColor: ink(C.info), paddingX: 1 }
+        : { borderStyle: 'round', borderDimColor: true, paddingX: 1 }
+    const framed = (color: string | undefined) =>
+      color && !isMinimal ? { ...frame, borderColor: ink(color), borderDimColor: false } : frame
     const desk: Metrics = { unit: DESKTOP_CELL, chipGap: 1, partGap: 1, frame: 4, tail: 4, min: 3, max: 34 }
     const size = barLength(columns, pieces, desk)
     const chipBar = Math.max(24, size)
     const pill = Math.max(PILL_MIN, size)
     const meterBar = Math.max(48, sharedBar({ ...desk, max: 24 }))
     const rowGap = 1
+    const gradient = !isMinimal
+
+    const sessionZone = session
+      ? [
+          <Box key="session" flexDirection="row" alignItems="center" gap={1} {...frame}>
+            {sessionButton}
+            {context && (
+              <Svg
+                source={pillImage(context, pill, session.compactAt)}
+                alt={`Contexte ${contextText(context)}`}
+                width={pill}
+                height={PILL_HEIGHT}
+              />
+            )}
+            <Text bold>{money(session.cost)}</Text>
+            {daily !== undefined && <Text dimColor>jour {money(daily)}</Text>}
+          </Box>,
+        ]
+      : []
+    const limitZone = hasUsageRow
+      ? chips.map(chip => {
+          const alert = alertColor(chip.percent)
+          return (
+            <Box key={chip.key} flexDirection="row" alignItems="center" gap={1} {...framed(alert)}>
+              <Text color={isMinimal ? ink(alert) : undefined} dimColor={!(isMinimal && alert)}>
+                {chip.label}
+              </Text>
+              {o.showBars && (
+                <Svg
+                  source={barImage(chip.percent, chip.color, chipBar, { gradient, marker: elapsed(chip) })}
+                  alt={`${chip.label} ${Math.round(chip.percent)}%`}
+                  width={chipBar}
+                  height={BAR_HEIGHT}
+                />
+              )}
+              <Text bold>{Math.round(chip.percent)}%</Text>
+              {o.showPace && chip.pace !== undefined && (
+                <Text bold color={ink(paceColor(chip.pace))}>
+                  {signed(chip.pace)}
+                </Text>
+              )}
+              {o.showReset && chip.resetsInMs !== undefined && <Text dimColor>{untilReset(chip.resetsInMs)}</Text>}
+              {curve && chip.key === 'five-hour' && (
+                <Svg
+                  source={sparkImage(curve, chip.color, now)}
+                  alt={`${chip.label} sur 5 heures`}
+                  width={SPARK_WIDTH}
+                  height={SPARK_HEIGHT}
+                />
+              )}
+            </Box>
+          )
+        })
+      : []
+    const turnZone = [
+      ...(modelLine
+        ? [
+            <Box key="model" flexDirection="row" alignItems="center" gap={1} {...frame}>
+              <Text color={ink(C.info)}>◆</Text>
+              <Text>{modelLine}</Text>
+            </Box>,
+          ]
+        : []),
+      ...(timer
+        ? [
+            <Box key="turn" flexDirection="row" alignItems="center" gap={1} {...frame}>
+              <Text color={timer.isRunning ? ink(C.info) : undefined} dimColor={!timer.isRunning || breathe}>
+                ⏱
+              </Text>
+              <Text bold={timer.isRunning}>{timer.time}</Text>
+              {timer.rest && <Text dimColor>{timer.rest.replace(/^ · /, '')}</Text>}
+            </Box>,
+          ]
+        : []),
+    ]
 
     return (
       <Box flexDirection="column" gap={1}>
-        {loaded && (
-          <Box key="recent" flexDirection="row" flexWrap="wrap" {...frame}>
-            {loaded}
+        {askLine && (
+          <Box key="waiting" flexDirection="row" flexWrap="wrap" {...framed(askFade === 0 ? C.warn : undefined)}>
+            {askLine}
+          </Box>
+        )}
+        {recent.length > 0 && (
+          <Box key="recent" flexDirection="row" flexWrap="wrap" alignItems="center" gap={1}>
+            {bolt}
+            {recent.map(item => {
+              const fade = item.fade ?? 0
+              const border = isMinimal
+                ? {}
+                : fade > 0
+                  ? { borderStyle: 'round', borderDimColor: true }
+                  : { borderStyle: 'round', borderColor: ink(kindColor(item.kind)) }
+              return (
+                <Box key={item.key} flexDirection="row" flexWrap="wrap" paddingX={1} {...border}>
+                  <Text wrap="wrap">{itemWords(item, '')}</Text>
+                </Box>
+              )
+            })}
           </Box>
         )}
         {progress.length > 0 && (
@@ -1232,7 +2185,7 @@ export const register: Register = (on, rawOptions) => {
                   </Text>
                 </Box>
                 <Svg
-                  source={barImage(meter.percent, progressColor(meter.percent), meterBar, meter.fade)}
+                  source={barImage(barShare(meter), progressColor(meter.percent), meterBar, { fade: meter.fade })}
                   alt={`${meter.title} ${meter.percent}%`}
                   width={meterBar}
                   height={BAR_HEIGHT}
@@ -1243,63 +2196,26 @@ export const register: Register = (on, rawOptions) => {
                 <Text dimColor color={tone(meter.fade)}>
                   {meter.done}/{meter.total}
                 </Text>
-                {meter.running > 0 && <Text color={COLOR.warn}>⟳ {meter.running} en cours</Text>}
-                {meter.detail && (
+                {meter.running > 0 && <Text color={ink(C.warn)}>⟳ {meter.running} en cours</Text>}
+                {meter.detail && !meter.items?.length && (
                   <Text dimColor color={tone(meter.fade)} wrap="wrap">
                     · {meter.detail}
                   </Text>
                 )}
+                {itemControls(meter)}
               </Box>
             ))}
           </Box>
         )}
         <Box key="usage" flexDirection="row" gap={rowGap} flexWrap="wrap" alignItems="center">
-          {session && (
-            <Box key="session" flexDirection="row" alignItems="center" gap={1} {...frame}>
-              <Text dimColor>{o.sessionLabel}</Text>
-              {context && (
-                <Svg
-                  source={pillImage(context, pill)}
-                  alt={`Contexte ${contextText(context)}`}
-                  width={pill}
-                  height={PILL_HEIGHT}
-                />
-              )}
-              <Text bold>{money(session.cost)}</Text>
-            </Box>
-          )}
-          {hasUsageRow &&
-            chips.map(chip => (
-              <Box key={chip.key} flexDirection="row" alignItems="center" gap={1} {...frame}>
-                <Text dimColor>{chip.label}</Text>
-                {o.showBars && (
-                  <Svg
-                    source={barImage(chip.percent, chip.color, chipBar)}
-                    alt={`${chip.label} ${Math.round(chip.percent)}%`}
-                    width={chipBar}
-                    height={BAR_HEIGHT}
-                  />
-                )}
-                <Text bold>{Math.round(chip.percent)}%</Text>
-                {o.showPace && chip.pace !== undefined && (
-                  <Text bold color={paceColor(chip.pace)}>
-                    {signed(chip.pace)}
-                  </Text>
-                )}
-                {o.showReset && chip.resetsInMs !== undefined && <Text dimColor>{untilReset(chip.resetsInMs)}</Text>}
-              </Box>
-            ))}
-          {timer && (
-            <Box key="turn" flexDirection="row" alignItems="center" gap={1} {...frame}>
-              <Text color={timer.isRunning ? COLOR.info : undefined} dimColor={!timer.isRunning}>
-                ⏱
-              </Text>
-              <Text bold={timer.isRunning}>{timer.time}</Text>
-              {timer.rest && <Text dimColor>{timer.rest.replace(/^ · /, '')}</Text>}
-            </Box>
-          )}
+          {joinZones<unknown>([sessionZone, limitZone, turnZone]) as never}
           {gear}
         </Box>
+        {detailLine && (
+          <Box key="detail" flexDirection="row" flexWrap="wrap" {...frame}>
+            {detailLine}
+          </Box>
+        )}
         {settings}
       </Box>
     )

@@ -26,7 +26,7 @@ test('the band draws Session and Week on terminal and desktop', async ($, on) =>
       component: 'AbovePrompt',
       props: { hasSurvey: false, isWorking: false, maxRows: 10 },
     } as never)
-    expect(await ui.find({ type: 'Text', text: /^S ?$/ })).toBeDefined()
+    expect((await ui.find({ type: 'Button', key: 'context' }))?.props.label).toBe('S ▸')
     expect(await ui.find({ type: 'Text', text: /Week/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^5h/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /\$1\.23/ })).toBeDefined()
@@ -150,7 +150,7 @@ test('the bars grow when a chip is hidden and fit the row', async ($, on) => {
     props: { hasSurvey: false, isWorking: false, maxRows: 10 },
   } as never)
   const barLength = async () => {
-    const bars = await ui.findAll({ type: 'Text', text: /^[█░]+ ?$/ })
+    const bars = await ui.findAll({ type: 'Text', text: /^[█░│]*[█░][█░│]* ?$/ })
     return ((bars[0] as { text?: string } | undefined)?.text ?? '').trim().length
   }
   const rowLength = async () => {
@@ -193,7 +193,8 @@ test('the ⚙ toggles work with no /config row, and persist in the store', async
   await ui.press({ key: 'gear' })
   await ui.press({ key: 'toggle-showWeek' })
   expect(await ui.find({ type: 'Text', text: /^Week$/ })).toBeUndefined()
-  expect(stored).toEqual([expect.objectContaining({ key: 'overrides', value: { showWeek: false } })])
+  const switches = stored.filter(write => (write as { key: string }).key === 'overrides')
+  expect(switches).toEqual([expect.objectContaining({ key: 'overrides', value: { showWeek: false } })])
   await ui.unmount()
 })
 
@@ -595,5 +596,346 @@ test('short labels keep both meters within the terminal row', { options: { fullL
   const width = meters.reduce((sum, meter) => sum + (meter.text ?? '').length, 0) + 3 * (meters.length - 1)
   expect(meters.length).toBe(2)
   expect(width).toBeLessThan(COLUMNS + 1)
+  await ui.unmount()
+})
+
+// ── 1.4.0 ─────────────────────────────────────────────────────────────────────────────────────
+
+const mountOn = ($: Parameters<TestBody>[0], surface: 'terminal' | 'desktop') =>
+  $.ui.mount({ plugin: 'better-hud', surface, component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
+
+async function quietBand($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], agents: unknown[] = []) {
+  const clock = mock.clock(on, { now: NOW })
+  on('store.get', () => ({ value: undefined }) as never)
+  on('store.set', () => ({ value: undefined }) as never)
+  on('config.list', () => ({ value: [] }) as never)
+  on('fs.write', () => undefined as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  on('agent.list', () => ({ value: agents }) as never)
+  return clock
+}
+
+test('a gateway spend limit shows as Plafond, with no pace', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: { ...USAGE, rateLimits: [...USAGE.rateLimits, { kind: 'spend_limit', percentUsed: 42, resetsAt: '2026-10-20T00:00:00Z' }] } }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await mountOn($, surface)
+    expect(await ui.find({ type: 'Text', text: /^Plafond ?$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^42%$/ })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test("today's cost adds the other sessions of the day", async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const date = new Date(NOW)
+  const two = (n: number) => String(n).padStart(2, '0')
+  const today = `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+  let daily: unknown = { date: today, sessions: { other: { start: 0, usd: 2 } } }
+  on('store.get', ($, e) => ({ value: (e as { key: string }).key === 'daily' ? daily : undefined }) as never)
+  on('store.set', ($, e) => {
+    if ((e as { key: string }).key === 'daily') daily = (e as { value: unknown }).value
+    return { value: undefined } as never
+  })
+  on('session.id', () => ({ value: 'me' }) as never)
+  on('config.list', () => ({ value: [] }) as never)
+  on('fs.write', () => undefined as never)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  const ui = await mountOn($, 'desktop')
+  expect(await ui.find({ type: 'Text', text: /jour \$3\.23/ })).toBeDefined()
+  await ui.unmount()
+  expect(daily).toEqual({ date: today, sessions: { other: { start: 0, usd: 2 }, me: { start: 0, usd: 1.234 } } })
+})
+
+test('the model and effort of the main loop show in a chip', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('turn.step', async function* () {
+    return { turnId: 't1', index: 0, text: '', answer: '', toolUses: [] } as never
+  } as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', effort: 'high', messageCount: 1 } as never)) void _
+  await clock.advance(1_000)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await mountOn($, surface)
+    expect(await ui.find({ type: 'Text', text: /^Opus 5\.5 · high$/ })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('a failed tool shows on the line, and a permission dialog until it is answered', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('classic.PermissionRequest', () => ({}) as never)
+  on('tool.call', ($, e) =>
+    (e as { tool: string }).tool === 'Bash'
+      ? ({ result: { stdout: '', stderr: 'boom' }, isError: true, text: 'Exit code 1: boom' } as never)
+      : ({ result: {}, text: 'ok' } as never),
+  )
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm x' } } as never)
+  await clock.advance(1_000)
+  let ui = await mountOn($, 'terminal')
+  expect(await ui.find({ type: 'Text', text: /Permission demandée/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Bash$/ })).toBeDefined()
+  await ui.unmount()
+
+  await $.tool.call({ tool: 'Bash', command: 'rm x' } as never)
+  await clock.advance(1_000)
+  ui = await mountOn($, 'terminal')
+  expect(await ui.find({ type: 'Text', text: /Permission demandée/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /✖ Erreur/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Exit code 1: boom/ })).toBeDefined()
+  await ui.unmount()
+
+  await clock.advance(16_000)
+  ui = await mountOn($, 'terminal')
+  expect(await ui.find({ type: 'Text', text: /✖ Erreur/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('S opens the context window by category', async ($, on) => {
+  const clock = await quietBand($, on)
+  const breakdown = {
+    categories: [
+      { name: 'System prompt', tokens: 12_000, color: 'inactive', isDeferred: false, kind: 'used' },
+      { name: 'Messages', tokens: 45_000, color: 'permission', isDeferred: false, kind: 'used' },
+      { name: 'MCP tools', tokens: 30_000, color: 'inactive', isDeferred: true, kind: 'deferred' },
+      { name: 'Free space', tokens: 110_000, color: 'inactive', isDeferred: false, kind: 'free' },
+    ],
+    totalTokens: 57_000,
+    maxTokens: 200_000,
+    rawMaxTokens: 200_000,
+    isAutoCompactEnabled: true,
+    autoCompactThreshold: 167_000,
+  }
+  on('session.usage', ($, e) =>
+    ({ value: (e as { breakdown?: string }).breakdown ? { ...USAGE, context: { ...USAGE.context, breakdown } } : USAGE }) as never,
+  )
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await mountOn($, surface)
+    expect(await ui.find({ type: 'Text', text: /Messages/ })).toBeUndefined()
+    await ui.press({ key: 'context' })
+    await clock.advance(100)
+    await ui.unmount()
+    const open = await mountOn($, surface)
+    expect(await open.find({ type: 'Text', text: /^ Messages 45k 23%$/ })).toBeDefined()
+    expect(await open.find({ type: 'Text', text: /^ · System prompt 12k 6%$/ })).toBeDefined()
+    expect(await open.find({ type: 'Text', text: /MCP tools/ })).toBeUndefined()
+    expect(await open.find({ type: 'Text', text: /libre 110k/ })).toBeDefined()
+    expect(await open.find({ type: 'Text', text: /compactage à 167k/ })).toBeDefined()
+    await open.press({ key: 'context' })
+    await open.unmount()
+  }
+})
+
+test('/hud hides the band, shows it again, and flips an option', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  const { text: off } = await $.command.run({ command: 'hud', args: 'off' } as never)
+  expect(off).toMatch(/masqué/)
+  let ui = await mountOn($, 'terminal')
+  expect(await ui.find({ type: 'Text', text: /Week/ })).toBeUndefined()
+  await ui.unmount()
+
+  await $.command.run({ command: 'hud', args: '' } as never)
+  const { text: week } = await $.command.run({ command: 'hud', args: 'week off' } as never)
+  expect(week).toBe('Week : masqué')
+  ui = await mountOn($, 'terminal')
+  expect(await ui.find({ type: 'Text', text: /\$1\.23/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Week ?$/ })).toBeUndefined()
+  await ui.unmount()
+  const { text: list } = await $.command.run({ command: 'hud', args: 'list' } as never)
+  expect(list).toMatch(/· Week/)
+  expect(list).toMatch(/✓ Modèle/)
+})
+
+test('a /config change applies at once, over a ⚙ switch', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('config.set', ($, e) => ({ value: (e as { value: unknown }).value }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  await $.config.set({ key: 'better-hud.weekLabel', value: 'Semaine' } as never)
+  await $.config.set({ key: 'better-hud.showFiveHour', value: false } as never)
+  const ui = await mountOn($, 'desktop')
+  expect(await ui.find({ type: 'Text', text: /^Semaine$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^5h$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a running subagent opens on a press, and ■ stops it', async ($, on) => {
+  const clock = await quietBand($, on, [{ id: 'a1', description: 'Explorer le code', type: 'Explore', status: 'running' }])
+  on('session.usage', () => ({ value: USAGE }) as never)
+  const views: unknown[] = []
+  const stops: unknown[] = []
+  on('ui.view', ($, e) => {
+    views.push(e)
+    return { value: {} } as never
+  })
+  on('tool.call', ($, e) => {
+    if ((e as { tool: string }).tool === 'TaskStop') stops.push(e)
+    return { result: {}, text: 'ok' } as never
+  })
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  const ui = await mountOn($, 'desktop')
+  expect(await ui.find({ type: 'Button', key: 'open-a1' })).toBeDefined()
+  await ui.press({ key: 'open-a1' })
+  await ui.press({ key: 'stop-a1' })
+  expect(views).toEqual([expect.objectContaining({ agentId: 'a1' })])
+  expect(stops).toEqual([expect.objectContaining({ task_id: 'a1' })])
+  await ui.unmount()
+})
+
+// ── 1.4.0, design ─────────────────────────────────────────────────────────────────────────────
+
+const HIGH_USAGE = {
+  ...USAGE,
+  rateLimits: [
+    { kind: 'five_hour', percentUsed: 85, resetsAt: '2026-10-05T03:00:00Z' },
+    { kind: 'seven_day', percentUsed: 6, resetsAt: '2026-10-11T09:00:00Z' },
+  ],
+}
+
+test('a limit bar marks the time gone; past 80 % its frame turns orange; zones are apart', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: HIGH_USAGE }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+
+  const desktop = await mountOn($, 'desktop')
+  const five = (await desktop.find({ type: 'Box', key: 'five-hour' })) as { props: Record<string, unknown> }
+  expect(five.props.borderColor).toBe('#ff8700')
+  const svgs = (await desktop.findAll({ type: 'Svg' })) as Array<{ props: Record<string, unknown> }>
+  const bar = String(svgs.find(svg => String(svg.props.alt).startsWith('5h '))?.props.source)
+  // 3 h of 5 h left: 40 % of the window gone; a gradient from green to the bar's red.
+  expect(bar).toContain('linearGradient')
+  expect(bar).toMatch(/<rect x="[\d.]+" width="2"/)
+  expect((await desktop.find({ type: 'Box', key: 'week' }) as { props: Record<string, unknown> }).props.borderColor).toBeUndefined()
+  await desktop.unmount()
+
+  const terminal = await mountOn($, 'terminal')
+  const bars = (await terminal.findAll({ type: 'Text', text: /^[█░│]*[█░][█░│]* $/ })) as Array<{ text: string }>
+  expect(bars.some(found => found.text.includes('│'))).toBe(true)
+  expect((await terminal.findAll({ type: 'Text', text: /^│$/ })).length).toBe(1)
+  await terminal.unmount()
+})
+
+test('the styles: Néon colors the frames, Minimal draws none; the theme colors replace the palette', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  const frameOf = async (key: string) => {
+    const ui = await mountOn($, 'desktop')
+    const box = (await ui.find({ type: 'Box', key })) as { props: Record<string, unknown> }
+    await ui.unmount()
+    return box.props
+  }
+  expect((await frameOf('week')).borderDimColor).toBe(true)
+  expect((await $.command.run({ command: 'hud', args: 'style neon' } as never)).text).toBe('Style : Néon')
+  expect((await frameOf('week')).borderColor).toBe('#00e5ff')
+  await $.command.run({ command: 'hud', args: 'style minimal' } as never)
+  expect((await frameOf('week')).borderStyle).toBeUndefined()
+
+  await $.command.run({ command: 'hud', args: 'style standard' } as never)
+  await $.command.run({ command: 'hud', args: 'couleurs du thème on' } as never)
+  const ui = await mountOn($, 'terminal')
+  expect(colorOf(await ui.find({ type: 'Text', text: /^ \+\d/ }))).toBe('success')
+  await ui.unmount()
+})
+
+test('a new Chargés item comes in from faint, in pills on the desktop', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('tool.call', () => ({ result: {}, text: 'ok' }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  await $.tool.call({ tool: 'mcp__beeper__search', query: 'x' } as never)
+  let ui = await mountOn($, 'terminal')
+  expect(lookOf(await ui.find({ type: 'Text', text: /^beeper$/ }))).toEqual(['inactive', true])
+  await ui.unmount()
+  await clock.advance(500)
+  ui = await mountOn($, 'desktop')
+  expect(lookOf(await ui.find({ type: 'Text', text: /^beeper$/ }))).toEqual([undefined, false])
+  const pill = (await ui.find({ type: 'Box', key: 'connector:beeper' })) as { props: Record<string, unknown> }
+  expect(pill.props.borderColor).toBe('#39c5cf')
+  await ui.unmount()
+})
+
+test('a progress bar glides to its new share in steps', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('tool.call', () => ({ result: {}, text: 'ok' }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await $.tool.call({
+    tool: 'mcp__ccd_turn__update_plan',
+    items: [{ content: 'Lire', status: 'in_progress' }, { content: 'Écrire', status: 'pending' }],
+  } as never)
+  await clock.advance(1_000)
+  const filled = async () => {
+    const ui = await mountOn($, 'terminal')
+    const bar = (await ui.find({ type: 'Text', text: /^[█░]+ $/ })) as { text: string }
+    await ui.unmount()
+    return [...bar.text].filter(cell => cell === '█').length
+  }
+  expect(await filled()).toBe(0)
+  await $.tool.call({ tool: 'mcp__ccd_turn__wrap_up', recap: 'ok' } as never)
+  await clock.advance(130)
+  const midway = await filled()
+  await clock.advance(1_000)
+  const full = await filled()
+  expect(midway).toBeGreaterThan(0)
+  expect(midway).toBeLessThan(full)
+})
+
+test('the 5-hour curve draws its readings, and its switch takes it away', async ($, on) => {
+  const clock = await quietBand($, on)
+  let percent = 10
+  on('session.usage', () => ({ value: { ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: percent, resetsAt: '2026-10-05T03:00:00Z' }] } }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  percent = 60
+  await clock.advance(6 * 60_000)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  let ui = await mountOn($, 'terminal')
+  expect(await ui.find({ type: 'Text', text: /^ [ ▁▂▃▄▅▆▇█]{8}$/ })).toBeDefined()
+  await ui.unmount()
+  ui = await mountOn($, 'desktop')
+  const svgs = (await ui.findAll({ type: 'Svg' })) as Array<{ props: Record<string, unknown> }>
+  expect(svgs.some(svg => svg.props.alt === '5h sur 5 heures')).toBe(true)
+  await ui.unmount()
+  await $.command.run({ command: 'hud', args: 'courbe off' } as never)
+  ui = await mountOn($, 'terminal')
+  expect(await ui.find({ type: 'Text', text: /^ [ ▁▂▃▄▅▆▇█]{8}$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the context pill marks where it compacts', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', ($, e) =>
+    ({
+      value: (e as { breakdown?: string }).breakdown
+        ? { ...USAGE, context: { ...USAGE.context, breakdown: { categories: [], rawMaxTokens: 200_000, isAutoCompactEnabled: true, autoCompactThreshold: 160_000 } } }
+        : USAGE,
+    }) as never,
+  )
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  const ui = await mountOn($, 'desktop')
+  const svgs = (await ui.findAll({ type: 'Svg' })) as Array<{ props: Record<string, unknown> }>
+  const pill = svgs.find(svg => String(svg.props.alt).startsWith('Contexte'))!
+  expect(String(pill.props.source)).toContain('fill="#d4a72c"')
   await ui.unmount()
 })

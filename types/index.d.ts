@@ -5,7 +5,22 @@ export type Usage = {
   context?: { percent: number; tokens?: number; window: number }
   session?: Limit
   week?: Limit
+  /** A Claude gateway's spend limit, when the account has one. */
+  spend?: Limit
+  /** What every session has cost today, this one included; absent with no cost ledger. */
+  daily?: number
+  /** Where auto-compaction runs, in tokens; absent when it is off or unknown. */
+  compactAt?: number
 }
+
+/** The band's look: framed chips, text alone, or vivid colors. */
+export type Style = 'standard' | 'minimal' | 'neon'
+
+/** The share a progress bar shows while it glides to its new value. */
+export type Glide = { tasks?: number; agents?: number }
+
+/** One reading of the 5-hour limit, for its curve: when, and how much was used. */
+export type Sample = { at: number; p: number }
 
 /** The ⚙ switches: they apply at once, and $.store keeps those /config does not hold. */
 export type Overrides = {
@@ -20,7 +35,30 @@ export type Overrides = {
   showLoaded?: boolean
   showTurn?: boolean
   limitAlerts?: boolean
+  showModel?: boolean
+  showDaily?: boolean
+  showSpend?: boolean
+  showIssues?: boolean
+  showSparkline?: boolean
+  themeColors?: boolean
+  style?: Style
 }
+
+/** The main loop's model and effort, as its last request named them. */
+export type ModelInfo = { model?: string; effort?: string }
+
+/** A permission dialog waiting for the person's answer. */
+export type Waiting = { tool: string; at: number; fade?: number }
+
+/** The context window by category, as /context breaks it down. */
+export type ContextDetail = {
+  rows: { name: string; tokens: number; kind: 'used' | 'free' | 'buffer' }[]
+  max: number
+  compactAt?: number
+}
+
+/** The /config values changed during the session, over the ones the session started with. */
+export type ConfigValues = Record<string, boolean | string | number>
 
 /** The main loop's turn: `startedAt` while it runs, then the figures of the last one. */
 export type TurnInfo = {
@@ -35,11 +73,13 @@ export type TurnInfo = {
  */
 export type Recent = {
   key: string
-  kind: 'skill' | 'agent' | 'connector' | 'tool'
+  kind: 'skill' | 'agent' | 'connector' | 'tool' | 'error'
   name: string
   detail?: string
   plugin?: string
   at: number
+  /** When it first showed, for its fade-in; a new use leaves it as it was. */
+  since?: number
   /** 0 while fresh; 1, 2 over its last steps as it fades out. */
   fade?: number
 }
@@ -72,6 +112,14 @@ declare module 'claude-code' {
       recent: Recent[]
       leaving: Leaving
       turn: TurnInfo
+      model: ModelInfo
+      waiting: Waiting | null
+      contextOpen: boolean
+      contextDetail: ContextDetail | null
+      hidden: boolean
+      config: ConfigValues
+      glide: Glide
+      history: Sample[]
     }
   }
 }
