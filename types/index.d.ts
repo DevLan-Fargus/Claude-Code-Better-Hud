@@ -31,7 +31,12 @@ export type Recent = {
   detail?: string
   plugin?: string
   at: number
+  /** 0 while fresh; 1, 2 over its last steps as it fades out. */
+  fade?: number
 }
+
+/** How far each progress row has faded on its way out: 0 shown in full, then 1, 2. */
+export type Leaving = { tasks: number; agents: number }
 
 /** One item of the session's task list: TodoWrite, TaskCreate/TaskUpdate or the desktop app's plan. */
 export type TaskItem = {
@@ -56,6 +61,7 @@ declare module 'claude-code' {
       tasks: TaskItem[]
       agents: AgentItem[]
       recent: Recent[]
+      leaving: Leaving
     }
   }
 }

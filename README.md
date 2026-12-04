@@ -12,9 +12,11 @@ Auteur : **Fargus**
 - **5h** et **Week** : la part utilisée de la limite sur 5 heures et de la limite hebdomadaire, avec une barre colorée (vert, jaune, orange puis rouge).
 - **Pace** : votre rythme de consommation. Il compare la part de la période déjà écoulée à la part du quota déjà utilisée. Positif (vert), vous avez de la marge ; négatif (jaune ou rouge), vous consommez plus vite que le temps ne passe.
 - **Reset** : le temps restant avant la réinitialisation de chaque limite (`45m`, `4h`, `2j`).
-- **⚡ Chargés** : pendant 15 secondes, une ligne tout en haut nomme le skill, l'agent de plugin ou le connecteur (MCP) qui vient de servir, ou les outils que Claude vient de charger, avec le plugin d'où ils viennent. Elle se cache seule 15 secondes après le dernier usage.
+- **⚡ Chargés** : pendant 15 secondes, une ligne tout en haut nomme le skill, l'agent de plugin ou le connecteur (MCP) qui vient de servir, ou les outils que Claude vient de charger, avec le plugin d'où ils viennent. Elle se cache seule 15 secondes après le dernier usage, en fondu.
 - **Tâches** : l'avancement en % de la liste de tâches en cours (TodoWrite, TaskCreate/TaskUpdate, ou la liste de l'app de bureau), avec la tâche en cours.
 - **Arrière-plan** : l'avancement en % du travail lancé en fond (sous-agents, commandes Bash ou PowerShell en arrière-plan, moniteurs, workflows), avec le nombre de tâches en cours.
+
+Une ligne qui s'en va ne disparaît pas d'un coup : elle s'estompe en fondu (les couleurs passent aux teintes atténuées du thème, puis la ligne s'efface). C'est le cas de la ligne Chargés, et des lignes Tâches et Arrière-plan quand une nouvelle demande les remet à zéro.
 
 Les barres sont élastiques : moins il y a d'éléments affichés, plus elles s'allongent pour occuper la ligne ; plus il y en a, plus elles raccourcissent.
 

@@ -313,12 +313,14 @@ async function planBand(...[$, on]: Parameters<TestBody>) {
   on('session.usage', () => ({ value: USAGE }) as never)
   on('session.measure', () => ({ changed: [] }) as never)
   on('tool.call', () => ({ result: {}, text: 'ok' }) as never)
+  on('prompt.submit', ($, e) => ({ text: (e as { text: string }).text }) as never)
   await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
   await $.tool.call({
     tool: 'mcp__ccd_turn__update_plan',
     items: [{ content: LONG, status: 'in_progress' }, { content: 'Tester', status: 'pending' }],
   } as never)
   await clock.advance(1_000)
+  return clock
 }
 
 test('labels show in full by default', async ($, on) => {
@@ -399,5 +401,52 @@ test('the Chargés switch hides the line', { options: { showLoaded: false } } as
   await clock.advance(1_000)
   const ui = await $.ui.mount({ plugin: 'better-hud', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
   expect(await ui.find({ type: 'Text', text: /^beeper$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+const colorOf = (node: unknown) => {
+  const value = node as Record<string, unknown>
+  return value.color ?? (value.props as Record<string, unknown> | undefined)?.color
+}
+
+test('the Chargés line fades out over its last steps', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  on('fs.write', () => undefined as never)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  on('tool.call', () => ({ result: {}, text: 'ok' }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await $.tool.call({ tool: 'mcp__beeper__search', query: 'x' } as never)
+  const mount = () => $.ui.mount({ plugin: 'better-hud', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
+
+  await clock.advance(14_300)
+  let ui = await mount()
+  expect(colorOf(await ui.find({ type: 'Text', text: /^beeper$/ }))).toBe('inactive')
+  await ui.unmount()
+  await clock.advance(400)
+  ui = await mount()
+  expect(colorOf(await ui.find({ type: 'Text', text: /^beeper$/ }))).toBe('subtle')
+  await ui.unmount()
+  await clock.advance(400)
+  ui = await mount()
+  expect(await ui.find({ type: 'Text', text: /^beeper$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a finished task list fades out when a new request comes', async ($, on) => {
+  const clock = await planBand($, on)
+  await $.tool.call({ tool: 'mcp__ccd_turn__wrap_up', recap: 'ok' } as never)
+  await $.prompt.submit({ text: 'suite' } as never)
+  const mount = () => $.ui.mount({ plugin: 'better-hud', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
+  let ui = await mount()
+  expect(colorOf(await ui.find({ type: 'Text', text: /^100%$/ }))).toBe('inactive')
+  await ui.unmount()
+  await clock.advance(400)
+  ui = await mount()
+  expect(colorOf(await ui.find({ type: 'Text', text: /^100%$/ }))).toBe('subtle')
+  await ui.unmount()
+  await clock.advance(400)
+  ui = await mount()
+  expect(await ui.find({ type: 'Text', text: /^Tâches$/ })).toBeUndefined()
   await ui.unmount()
 })

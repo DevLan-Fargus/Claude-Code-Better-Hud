@@ -12,7 +12,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionUsage } from 'claude-code'
 
-import type { AgentItem, Limit, Overrides, Recent, TaskItem, Usage } from '../types'
+import type { AgentItem, Leaving, Limit, Overrides, Recent, TaskItem, Usage } from '../types'
 
 // ── Options ───────────────────────────────────────────────────────────────────────────────────
 
@@ -89,6 +89,7 @@ const overridesAtom = atom({ plugin: 'better-hud', key: 'overrides' } as const, 
 const tasksAtom = atom({ plugin: 'better-hud', key: 'tasks' } as const, [] as TaskItem[])
 const agentsAtom = atom({ plugin: 'better-hud', key: 'agents' } as const, [] as AgentItem[])
 const recentAtom = atom({ plugin: 'better-hud', key: 'recent' } as const, [] as Recent[])
+const leavingAtom = atom({ plugin: 'better-hud', key: 'leaving' } as const, { tasks: 0, agents: 0 } as Leaving)
 
 const STORE_KEY = 'overrides'
 
@@ -116,6 +117,20 @@ function paceColor(pace: number) {
 }
 
 const progressColor = (percent: number) => (percent >= 100 ? COLOR.ok : COLOR.info)
+
+// ── Fading out ────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A line that leaves fades in steps: its colors turn to the theme's dim ones (which suit a dark or
+ * a light theme alike), then fainter still, then it goes. Surfaces draw no opacity for text.
+ */
+const FADE_STEP_MS = 400
+const FADE_STEPS = 2
+const FADE_TONE = ['inactive', 'subtle'] as const
+const BAR_OPACITY = [1, 0.5, 0.25]
+
+/** The color to draw with at a fade level; level 0 keeps the line's own. */
+const tone = (fade: number, color?: string) => (fade > 0 ? FADE_TONE[Math.min(fade, FADE_STEPS) - 1] : color)
 
 // ── Formatting ────────────────────────────────────────────────────────────────────────────────
 
@@ -482,12 +497,32 @@ async function settleJobs($: EngineInterface, inFlight: readonly InFlight[]) {
   })
 }
 
-/** A new request starts a clean count, but only for a list whose work is all done. */
+const tasksDone = (tasks: TaskItem[]) => tasks.length > 0 && tasks.every(task => task.status === 'completed')
+const agentsDone = (items: AgentItem[]) => items.length > 0 && items.every(item => item.isDone)
+
+async function setLeaving($: EngineInterface, key: keyof Leaving, level: number) {
+  await update($, leavingAtom, leaving => (leaving[key] === level ? leaving : { ...leaving, [key]: level }))
+}
+
+/** Fades a row out step by step, then clears it; `clear` keeps a row that came back to work. */
+function fadeOut($: EngineInterface, key: keyof Leaving, clear: () => Promise<unknown>) {
+  void setLeaving($, key, 1)
+  for (let level = 2; level <= FADE_STEPS; level++) {
+    $.clock.after((level - 1) * FADE_STEP_MS, () => void setLeaving($, key, level))
+  }
+  $.clock.after(FADE_STEPS * FADE_STEP_MS, () => {
+    void clear()
+      .catch(() => undefined)
+      .then(() => setLeaving($, key, 0))
+  })
+}
+
+/** A new request starts a clean count, but only for a list whose work is all done: it fades out. */
 async function clearFinished($: EngineInterface) {
-  await update($, tasksAtom, tasks =>
-    tasks.length > 0 && tasks.every(task => task.status === 'completed') ? [] : tasks,
-  )
-  await update($, agentsAtom, items => (items.length > 0 && items.every(item => item.isDone) ? [] : items))
+  const tasks = await update($, tasksAtom, same => same)
+  const agents = await update($, agentsAtom, same => same)
+  if (tasksDone(tasks)) fadeOut($, 'tasks', () => update($, tasksAtom, now => (tasksDone(now) ? [] : now)))
+  if (agentsDone(agents)) fadeOut($, 'agents', () => update($, agentsAtom, now => (agentsDone(now) ? [] : now)))
 }
 
 // ── Skills, plugins, connectors and tools in use ──────────────────────────────────────────────
@@ -576,17 +611,30 @@ async function noteUsed($: EngineInterface, found: readonly Found[]) {
   const keys = new Set(found.map(item => item.key))
   await update($, recentAtom, items => [
     ...items.filter(item => !keys.has(item.key) && now - item.at < RECENT_MS),
-    ...found.map(item => ({ ...item, at: now })),
+    ...found.map(item => ({ ...item, at: now, fade: 0 })),
   ])
-  $.clock.after(RECENT_MS, () => void pruneRecent($))
+  for (let step = FADE_STEPS; step >= 0; step--) {
+    $.clock.after(RECENT_MS - step * FADE_STEP_MS, () => void pruneRecent($))
+  }
+}
+
+/** 0 while an item is fresh, then 1, 2… over its last FADE_STEPS steps. */
+function recentFade(age: number) {
+  const left = RECENT_MS - age
+  return left > FADE_STEPS * FADE_STEP_MS ? 0 : FADE_STEPS - Math.floor((left - 1) / FADE_STEP_MS)
 }
 
 async function pruneRecent($: EngineInterface) {
   const now = await $.clock.now().catch(() => undefined)
   if (now === undefined) return
   await update($, recentAtom, items => {
-    const kept = items.filter(item => now - item.at < RECENT_MS)
-    return kept.length === items.length ? items : kept
+    const kept = items
+      .filter(item => now - item.at < RECENT_MS)
+      .map(item => {
+        const fade = recentFade(now - item.at)
+        return (item.fade ?? 0) === fade ? item : { ...item, fade }
+      })
+    return kept.length === items.length && kept.every((item, i) => item === items[i]) ? items : kept
   })
 }
 
@@ -627,11 +675,12 @@ function clampFill(percent: number, width: number) {
   return Math.max(0, Math.min(width, Math.round((percent * width) / 100)))
 }
 
-function barImage(percent: number, color: string, width: number) {
+function barImage(percent: number, color: string, width: number, fade = 0) {
   const fill = clampFill(percent, width)
   const r = BAR_HEIGHT / 2
+  const opacity = BAR_OPACITY[Math.min(fade, FADE_STEPS)]
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${BAR_HEIGHT}" viewBox="0 0 ${width} ${BAR_HEIGHT}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${BAR_HEIGHT}" viewBox="0 0 ${width} ${BAR_HEIGHT}" opacity="${opacity}">` +
     `<rect width="${width}" height="${BAR_HEIGHT}" rx="${r}" fill="${COLOR.track}" fill-opacity="0.25"/>` +
     `<rect width="${fill}" height="${BAR_HEIGHT}" rx="${r}" fill="${color}"/></svg>`
   )
@@ -666,6 +715,7 @@ type Meter = {
   percent: number
   running: number
   detail?: string
+  fade?: number
 }
 
 /** Tâches and Arrière-plan. Full labels list every running job; short ones name the first, cut. */
@@ -787,16 +837,21 @@ export const register: Register = (on, rawOptions) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const [usage, isOpen, overrides, tasks, agents, used] = await Promise.all([
+    const [usage, isOpen, overrides, tasks, agents, used, leaving] = await Promise.all([
       read($, usageAtom),
       read($, settingsOpenAtom),
       read($, overridesAtom),
       read($, tasksAtom),
       read($, agentsAtom),
       read($, recentAtom),
+      read($, leavingAtom),
     ])
     const o: Options = { ...configured, ...overrides }
-    const progress = o.showProgress ? meters(tasks, agents, o.fullLabels) : []
+    // A row fades only while all its work is done: one that took new work shows in full.
+    const progress = (o.showProgress ? meters(tasks, agents, o.fullLabels) : []).map(meter => ({
+      ...meter,
+      fade: meter.percent >= 100 && meter.running === 0 ? leaving[meter.key] : 0,
+    }))
     const recent = o.showLoaded ? used : []
     if (usage === null && progress.length === 0 && recent.length === 0) return next(e)
 
@@ -858,20 +913,36 @@ export const register: Register = (on, rawOptions) => {
     )
     const hasUsageRow = session !== undefined || chips.length > 0
     // One line on top, words that wrap: the kind, the name, then the detail and the plugin.
+    // Each item fades on its own; the ⚡ goes with the last one.
     const loaded = recent.length > 0 && (
       <Text key="recent" wrap="wrap">
-        <Text color={COLOR.info}>⚡</Text>
-        {recent.map(item => (
-          <Text key={item.key}>
-            <Text dimColor>
-              {'  '}
-              {KIND_LABEL[item.kind]}{' '}
+        <Text color={tone(Math.min(...recent.map(item => item.fade ?? 0)), COLOR.info)}>⚡</Text>
+        {recent.map(item => {
+          const fade = item.fade ?? 0
+          return (
+            <Text key={item.key}>
+              <Text dimColor color={tone(fade)}>
+                {'  '}
+                {KIND_LABEL[item.kind]}{' '}
+              </Text>
+              <Text bold={fade === 0} color={tone(fade)}>
+                {item.name}
+              </Text>
+              {item.detail && (
+                <Text dimColor color={tone(fade)}>
+                  {' '}
+                  · {item.detail}
+                </Text>
+              )}
+              {item.plugin && (
+                <Text dimColor color={tone(fade)}>
+                  {' '}
+                  (plugin {item.plugin})
+                </Text>
+              )}
             </Text>
-            <Text bold>{item.name}</Text>
-            {item.detail && <Text dimColor> · {item.detail}</Text>}
-            {item.plugin && <Text dimColor> (plugin {item.plugin})</Text>}
-          </Text>
-        ))}
+          )
+        })}
       </Text>
     )
 
@@ -886,12 +957,24 @@ export const register: Register = (on, rawOptions) => {
             <Box key="progress" flexDirection={o.fullLabels ? 'column' : 'row'} columnGap={3}>
               {progress.map(meter => (
                 <Text key={meter.key} wrap="wrap">
-                  <Text dimColor>{meter.title.padEnd(titleWidth)} </Text>
-                  <Text color={progressColor(meter.percent)}>{cells(meter.percent, meterBar)} </Text>
-                  <Text bold>{meter.percent}%</Text>
-                  <Text dimColor> {meter.done}/{meter.total}</Text>
+                  <Text dimColor color={tone(meter.fade)}>
+                    {meter.title.padEnd(titleWidth)}{' '}
+                  </Text>
+                  <Text color={tone(meter.fade, progressColor(meter.percent))}>{cells(meter.percent, meterBar)} </Text>
+                  <Text bold={meter.fade === 0} color={tone(meter.fade)}>
+                    {meter.percent}%
+                  </Text>
+                  <Text dimColor color={tone(meter.fade)}>
+                    {' '}
+                    {meter.done}/{meter.total}
+                  </Text>
                   {meter.running > 0 && <Text color={COLOR.warn}> ⟳ {meter.running} en cours</Text>}
-                  {meter.detail && <Text dimColor> · {meter.detail}</Text>}
+                  {meter.detail && (
+                    <Text dimColor color={tone(meter.fade)}>
+                      {' '}
+                      · {meter.detail}
+                    </Text>
+                  )}
                 </Text>
               ))}
             </Box>
@@ -954,19 +1037,25 @@ export const register: Register = (on, rawOptions) => {
                 {...frame}
               >
                 <Box key="title" width={titleWidth + 1} flexShrink={0}>
-                  <Text dimColor>{meter.title}</Text>
+                  <Text dimColor color={tone(meter.fade)}>
+                    {meter.title}
+                  </Text>
                 </Box>
                 <Svg
-                  source={barImage(meter.percent, progressColor(meter.percent), meterBar)}
+                  source={barImage(meter.percent, progressColor(meter.percent), meterBar, meter.fade)}
                   alt={`${meter.title} ${meter.percent}%`}
                   width={meterBar}
                   height={BAR_HEIGHT}
                 />
-                <Text bold>{meter.percent}%</Text>
-                <Text dimColor>{meter.done}/{meter.total}</Text>
+                <Text bold={meter.fade === 0} color={tone(meter.fade)}>
+                  {meter.percent}%
+                </Text>
+                <Text dimColor color={tone(meter.fade)}>
+                  {meter.done}/{meter.total}
+                </Text>
                 {meter.running > 0 && <Text color={COLOR.warn}>⟳ {meter.running} en cours</Text>}
                 {meter.detail && (
-                  <Text dimColor wrap="wrap">
+                  <Text dimColor color={tone(meter.fade)} wrap="wrap">
                     · {meter.detail}
                   </Text>
                 )}
