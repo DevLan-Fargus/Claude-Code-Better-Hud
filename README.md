@@ -1,4 +1,4 @@
-# Better HUD
+# Claude Code Better HUD
 
 Un bandeau au-dessus de la zone de saisie de Claude Code, pour savoir d'un coup d'œil où vous en êtes.
 
