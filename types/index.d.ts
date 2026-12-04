@@ -18,6 +18,15 @@ export type Overrides = {
   showProgress?: boolean
   fullLabels?: boolean
   showLoaded?: boolean
+  showTurn?: boolean
+  limitAlerts?: boolean
+}
+
+/** The main loop's turn: `startedAt` while it runs, then the figures of the last one. */
+export type TurnInfo = {
+  startedAt?: number
+  elapsedMs?: number
+  last?: { durationMs: number; input: number; output: number; cache?: number; isAborted: boolean }
 }
 
 /**
@@ -62,6 +71,7 @@ declare module 'claude-code' {
       agents: AgentItem[]
       recent: Recent[]
       leaving: Leaving
+      turn: TurnInfo
     }
   }
 }

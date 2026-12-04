@@ -4,15 +4,18 @@
  *   Chargés       for 15 s: a skill, plugin agent or connector just used, or tools just loaded
  *   Tâches        the session's task list, % done and the step under way
  *   Arrière-plan  subagents, background shells, monitors and workflows, % done and what still runs
- *   S · 5h · Week session cost and context, then the 5-hour and weekly limits with pace and reset
+ *   S · 5h · Week session cost and context, then the 5-hour and weekly limits with pace and reset,
+ *                 and ⏱ the running turn's time, or the last turn's time, tokens and cache share
+ *
+ * A toast warns when a limit passes 80 % and 90 %, and when it resets.
  *
  * @author Fargus
  * @license MIT
  */
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, SessionUsage } from 'claude-code'
+import type { EngineInterface, Register, SessionUsage, Timer, TurnUsage } from 'claude-code'
 
-import type { AgentItem, Leaving, Limit, Overrides, Recent, TaskItem, Usage } from '../types'
+import type { AgentItem, Leaving, Limit, Overrides, Recent, TaskItem, TurnInfo, Usage } from '../types'
 
 // ── Options ───────────────────────────────────────────────────────────────────────────────────
 
@@ -28,6 +31,8 @@ type Options = {
   showProgress: boolean
   fullLabels: boolean
   showLoaded: boolean
+  showTurn: boolean
+  limitAlerts: boolean
   sessionLabel: string
   fiveHourLabel: string
   weekLabel: string
@@ -44,6 +49,8 @@ const DEFAULTS: Options = {
   showProgress: true,
   fullLabels: true,
   showLoaded: true,
+  showTurn: true,
+  limitAlerts: true,
   sessionLabel: 'S',
   fiveHourLabel: '5h',
   weekLabel: 'Week',
@@ -61,6 +68,8 @@ const SWITCHES = [
   ['showProgress', 'Tâches'],
   ['fullLabels', 'Texte entier'],
   ['showLoaded', 'Chargés'],
+  ['showTurn', 'Chrono'],
+  ['limitAlerts', 'Alertes'],
 ] as const satisfies ReadonlyArray<readonly [keyof Overrides, string]>
 
 type Switch = (typeof SWITCHES)[number][0]
@@ -89,6 +98,7 @@ const overridesAtom = atom({ plugin: 'better-hud', key: 'overrides' } as const, 
 const tasksAtom = atom({ plugin: 'better-hud', key: 'tasks' } as const, [] as TaskItem[])
 const agentsAtom = atom({ plugin: 'better-hud', key: 'agents' } as const, [] as AgentItem[])
 const recentAtom = atom({ plugin: 'better-hud', key: 'recent' } as const, [] as Recent[])
+const turnAtom = atom({ plugin: 'better-hud', key: 'turn' } as const, {} as TurnInfo)
 const leavingAtom = atom({ plugin: 'better-hud', key: 'leaving' } as const, { tasks: 0, agents: 0 } as Leaving)
 
 const STORE_KEY = 'overrides'
@@ -157,7 +167,22 @@ function untilReset(ms: number) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}j`
 }
 
-const kilo = (n: number) => (n < 1000 ? `${n}` : `${Math.round(n / 1000)}k`)
+function kilo(n: number) {
+  if (n < 1000) return `${n}`
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`
+  const millions = n / 1_000_000
+  return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}M`
+}
+
+/** 38s, 1m05s, 1h02. */
+function duration(ms: number) {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  const two = (n: number) => String(n).padStart(2, '0')
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m${two(seconds % 60)}s`
+  return `${Math.floor(minutes / 60)}h${two(minutes % 60)}`
+}
 
 function contextText(context: NonNullable<Usage['context']>) {
   const used = context.tokens ?? Math.round((context.percent * context.window) / 100)
@@ -174,6 +199,8 @@ function readLimit(usage: SessionUsage, kind: keyof typeof WINDOWS, now: number)
   if (!found) return undefined
   const resetsInMs = found.resetsAt ? Date.parse(found.resetsAt) - now : Number.NaN
   if (Number.isNaN(resetsInMs)) return { percent: found.percentUsed }
+  // The reading is the last API response's: once its window has reset, nothing of it is used.
+  if (resetsInMs <= 0) return { percent: 0 }
   const elapsed = (100 * (WINDOWS[kind] - resetsInMs)) / WINDOWS[kind]
   return { percent: found.percentUsed, pace: elapsed - found.percentUsed, resetsInMs }
 }
@@ -228,6 +255,41 @@ async function writeLimitsFile($: EngineInterface, usage: SessionUsage, now: num
   await $.fs.write(path, JSON.stringify(body, null, 2)).catch(() => undefined)
 }
 
+/** Set by register: the options /config gave; the ⚙ overrides come on top, from the state. */
+let configuredOptions: Options = DEFAULTS
+
+async function currentOptions($: EngineInterface): Promise<Options> {
+  const { value } = await $.state.get({ plugin: 'better-hud', key: 'overrides' } as const).catch(() => ({ value: undefined }))
+  return { ...configuredOptions, ...(value ?? {}) }
+}
+
+const ALERT_AT = [80, 90]
+
+/** What changed between two readings that is worth a toast: a threshold passed, or a reset. */
+function limitAlerts(before: Usage | null, after: Usage, o: Options): string[] {
+  if (!before) return []
+  const alerts: string[] = []
+  const check = (label: string, was?: Limit, now?: Limit) => {
+    if (!was || !now) return
+    const passed = ALERT_AT.filter(at => was.percent < at && now.percent >= at).pop()
+    if (passed !== undefined) {
+      const reset = now.resetsInMs !== undefined ? `, remise à zéro dans ${untilReset(now.resetsInMs)}` : ''
+      alerts.push(`${label} : ${Math.round(now.percent)} % utilisé${reset}`)
+    } else if (was.percent >= 50 && now.percent <= was.percent - 30) {
+      alerts.push(`${label} : limite remise à zéro`)
+    }
+  }
+  check(o.fiveHourLabel, before.session, after.session)
+  check(o.weekLabel, before.week, after.week)
+  return alerts
+}
+
+async function alertLimits($: EngineInterface, before: Usage | null, after: Usage) {
+  const o = await currentOptions($)
+  if (!o.limitAlerts) return
+  for (const text of limitAlerts(before, after, o)) $.ui.toast(`Better HUD · ${text}`, { timeoutMs: 8000 })
+}
+
 let reading: Promise<void> | undefined
 let readAgain = false
 
@@ -242,7 +304,13 @@ function refreshUsage($: EngineInterface): Promise<void> {
       readAgain = false
       try {
         const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
-        await update($, usageAtom, () => snapshot(usage, now))
+        const after = snapshot(usage, now)
+        let before: Usage | null = null
+        await update($, usageAtom, previous => {
+          before = previous
+          return after
+        })
+        await alertLimits($, before, after)
         await writeLimitsFile($, usage, now)
       } catch {
         // The band keeps its last reading.
@@ -357,6 +425,7 @@ async function followTaskTool($: EngineInterface, tool: string, input: Fields, o
     return
   }
   if (tool === 'TaskUpdate') {
+    if (output.success === false) return
     const id = input.taskId
     if (typeof id !== 'string') return
     const isOurs = (task: TaskItem) => task.source === 'task' && task.id === id
@@ -399,7 +468,8 @@ async function followTaskTool($: EngineInterface, tool: string, input: Fields, o
 
 // ── Background work ───────────────────────────────────────────────────────────────────────────
 
-const ENDED = new Set(['completed', 'failed', 'killed', 'idle'])
+// `idle` is a teammate between turns, waiting for a message: still there, not done.
+const ENDED = new Set(['completed', 'failed', 'killed'])
 const AGENT_POLL_MS = 5_000
 
 const sameItems = (a: AgentItem[], b: AgentItem[]) =>
@@ -519,8 +589,10 @@ function fadeOut($: EngineInterface, key: keyof Leaving, clear: () => Promise<un
 
 /** A new request starts a clean count, but only for a list whose work is all done: it fades out. */
 async function clearFinished($: EngineInterface) {
-  const tasks = await update($, tasksAtom, same => same)
-  const agents = await update($, agentsAtom, same => same)
+  const [{ value: tasks = [] }, { value: agents = [] }] = await Promise.all([
+    $.state.get({ plugin: 'better-hud', key: 'tasks' } as const),
+    $.state.get({ plugin: 'better-hud', key: 'agents' } as const),
+  ])
   if (tasksDone(tasks)) fadeOut($, 'tasks', () => update($, tasksAtom, now => (tasksDone(now) ? [] : now)))
   if (agentsDone(agents)) fadeOut($, 'agents', () => update($, agentsAtom, now => (agentsDone(now) ? [] : now)))
 }
@@ -609,13 +681,27 @@ async function noteUsed($: EngineInterface, found: readonly Found[]) {
   if (found.length === 0) return
   const now = await $.clock.now()
   const keys = new Set(found.map(item => item.key))
-  await update($, recentAtom, items => [
+  const items = await update($, recentAtom, items => [
     ...items.filter(item => !keys.has(item.key) && now - item.at < RECENT_MS),
     ...found.map(item => ({ ...item, at: now, fade: 0 })),
   ])
-  for (let step = FADE_STEPS; step >= 0; step--) {
-    $.clock.after(RECENT_MS - step * FADE_STEP_MS, () => void pruneRecent($))
+  scheduleRecent($, items, now)
+}
+
+let recentTimer: Timer | undefined
+
+/** One timer, set for the next moment an item fades a step or leaves. */
+function scheduleRecent($: EngineInterface, items: readonly Recent[], now: number) {
+  recentTimer?.cancel()
+  recentTimer = undefined
+  let next = Infinity
+  for (const item of items) {
+    for (let step = FADE_STEPS; step >= 0; step--) {
+      const at = item.at + RECENT_MS - step * FADE_STEP_MS
+      if (at > now && at < next) next = at
+    }
   }
+  if (next !== Infinity) recentTimer = $.clock.after(next - now, () => void pruneRecent($))
 }
 
 /** 0 while an item is fresh, then 1, 2… over its last FADE_STEPS steps. */
@@ -627,7 +713,7 @@ function recentFade(age: number) {
 async function pruneRecent($: EngineInterface) {
   const now = await $.clock.now().catch(() => undefined)
   if (now === undefined) return
-  await update($, recentAtom, items => {
+  const kept = await update($, recentAtom, items => {
     const kept = items
       .filter(item => now - item.at < RECENT_MS)
       .map(item => {
@@ -636,6 +722,69 @@ async function pruneRecent($: EngineInterface) {
       })
     return kept.length === items.length && kept.every((item, i) => item === items[i]) ? items : kept
   })
+  scheduleRecent($, kept, now)
+}
+
+// ── Turn timer ────────────────────────────────────────────────────────────────────────────────
+
+let ticker: Timer | undefined
+
+function stopTicker() {
+  ticker?.cancel()
+  ticker = undefined
+}
+
+async function turnStarted($: EngineInterface) {
+  const now = await $.clock.now()
+  await update($, turnAtom, turn => ({ last: turn.last, startedAt: now, elapsedMs: 0 }))
+  stopTicker()
+  // Once a second, and only while the turn runs.
+  ticker = $.clock.every(1000, () => {
+    void $.clock.now().then(at =>
+      update($, turnAtom, turn => (turn.startedAt === undefined ? turn : { ...turn, elapsedMs: at - turn.startedAt })),
+    )
+  })
+}
+
+async function turnEnded($: EngineInterface, durationMs: number, usage: TurnUsage | undefined, isAborted: boolean) {
+  stopTicker()
+  const input = usage ? usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens : 0
+  await update($, turnAtom, () => ({
+    last: {
+      durationMs,
+      input,
+      output: usage?.output_tokens ?? 0,
+      cache: usage && input > 0 ? Math.round((100 * usage.cache_read_input_tokens) / input) : undefined,
+      isAborted,
+    },
+  }))
+}
+
+/** What the ⏱ chip says: the running turn's time, or the last turn's figures. */
+function turnText(turn: TurnInfo): { time: string; rest: string; isRunning: boolean } | undefined {
+  if (turn.startedAt !== undefined) return { time: duration(turn.elapsedMs ?? 0), rest: '', isRunning: true }
+  const last = turn.last
+  if (!last) return undefined
+  const parts = [
+    ...(last.input > 0 || last.output > 0 ? [`${kilo(last.input)}→${kilo(last.output)}`] : []),
+    ...(last.cache !== undefined ? [`cache ${last.cache}%`] : []),
+    ...(last.isAborted ? ['interrompu'] : []),
+  ]
+  return { time: duration(last.durationMs), rest: parts.map(part => ` · ${part}`).join(''), isRunning: false }
+}
+
+/** After a /clear: a new conversation starts with an empty band. */
+async function resetBand($: EngineInterface) {
+  stopTicker()
+  recentTimer?.cancel()
+  recentTimer = undefined
+  await Promise.all([
+    update($, tasksAtom, () => []),
+    update($, agentsAtom, () => []),
+    update($, recentAtom, () => []),
+    update($, leavingAtom, () => ({ tasks: 0, agents: 0 })),
+    update($, turnAtom, () => ({})),
+  ])
 }
 
 // ── Layout ────────────────────────────────────────────────────────────────────────────────────
@@ -758,6 +907,7 @@ type Chip = { key: string; label: string; color: string } & Limit
 
 export const register: Register = (on, rawOptions) => {
   const configured = readOptions(rawOptions)
+  configuredOptions = configured
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
@@ -818,6 +968,7 @@ export const register: Register = (on, rawOptions) => {
   on('turn.start', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined) void pollAgents($)
+    else await turnStarted($).catch(() => undefined)
     return result
   })
 
@@ -825,8 +976,15 @@ export const register: Register = (on, rawOptions) => {
     const result = await next(e)
     void refreshUsage($)
     if (e.agentId !== undefined) void pollAgents($)
+    else await turnEnded($, e.durationMs, e.usage, e.isAborted).catch(() => undefined)
     return result
   })
+
+  // A /clear raises no session.start: the band empties here.
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'clear') await resetBand($).catch(() => undefined)
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   on('session.measure', async ($, e, next) => {
     const result = await next(e)
@@ -837,7 +995,7 @@ export const register: Register = (on, rawOptions) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const [usage, isOpen, overrides, tasks, agents, used, leaving] = await Promise.all([
+    const [usage, isOpen, overrides, tasks, agents, used, leaving, turn] = await Promise.all([
       read($, usageAtom),
       read($, settingsOpenAtom),
       read($, overridesAtom),
@@ -845,6 +1003,7 @@ export const register: Register = (on, rawOptions) => {
       read($, agentsAtom),
       read($, recentAtom),
       read($, leavingAtom),
+      read($, turnAtom),
     ])
     const o: Options = { ...configured, ...overrides }
     // A row fades only while all its work is done: one that took new work shows in full.
@@ -853,10 +1012,12 @@ export const register: Register = (on, rawOptions) => {
       fade: meter.percent >= 100 && meter.running === 0 ? leaving[meter.key] : 0,
     }))
     const recent = o.showLoaded ? used : []
-    if (usage === null && progress.length === 0 && recent.length === 0) return next(e)
+    const timer = o.showTurn ? turnText(turn) : undefined
+    if (usage === null && progress.length === 0 && recent.length === 0 && !timer) return next(e)
 
     const isTerminal = e.surface === 'terminal'
-    const columns = e.viewport?.columns ?? FALLBACK_COLUMNS
+    // The band's own column: less than the terminal beside a docked pane.
+    const columns = e.props.bodyColumns || e.viewport?.columns || FALLBACK_COLUMNS
     const chips: Chip[] = []
     if (usage && o.showFiveHour && usage.session) {
       chips.push({ key: 'five-hour', label: o.fiveHourLabel, color: usageColor(usage.session.percent), ...usage.session })
@@ -886,14 +1047,22 @@ export const register: Register = (on, rawOptions) => {
         bars: context && (o.showBars || !isTerminal) ? 1 : 0,
       })
     }
+    if (timer) pieces.push({ text: `⏱ ${timer.time}${timer.rest}`, parts: 1, bars: 0 })
     // Tâches and Arrière-plan share one label width and one bar length, so their bars start and
     // end at the same place. Sized for the widest of the meters shown.
     const titleWidth = Math.max(0, ...progress.map(meter => meter.title.length))
-    const meterPiece = (meter: Meter): Piece[] => [
-      { text: `${meter.title.padEnd(titleWidth)} ${meter.percent}% ${meter.done}/${meter.total}`, parts: 4, bars: 1 },
-    ]
+    const meterPiece = (meter: Meter, withDetail = false): Piece[] => {
+      const tail = withDetail
+        ? `${meter.running > 0 ? ` ⟳ ${meter.running} en cours` : ''}${meter.detail ? ` · ${meter.detail}` : ''}`
+        : ''
+      const text = `${meter.title.padEnd(titleWidth)} ${meter.percent}% ${meter.done}/${meter.total}${tail}`
+      return [{ text, parts: 4, bars: 1 }]
+    }
+    // Short labels on the terminal put the meters on one row: they share it, words included.
     const sharedBar = (metrics: Metrics) =>
-      Math.min(...progress.map(meter => barLength(columns, meterPiece(meter), metrics)))
+      isTerminal && !o.fullLabels
+        ? barLength(columns, progress.flatMap(meter => meterPiece(meter, true)), metrics)
+        : Math.min(...progress.map(meter => barLength(columns, meterPiece(meter), metrics)))
 
     const { Box, Text, Button } = $.ui.resolve(e)
     const gear = (
@@ -1001,6 +1170,15 @@ export const register: Register = (on, rawOptions) => {
                 {o.showReset && chip.resetsInMs !== undefined && <Text dimColor> {untilReset(chip.resetsInMs)}</Text>}
               </Text>
             ))}
+            {timer && (
+              <Text key="turn">
+                <Text color={timer.isRunning ? COLOR.info : undefined} dimColor={!timer.isRunning}>
+                  ⏱{' '}
+                </Text>
+                <Text bold={timer.isRunning}>{timer.time}</Text>
+                {timer.rest && <Text dimColor>{timer.rest}</Text>}
+              </Text>
+            )}
             {gear}
           </Box>
           {settings}
@@ -1099,6 +1277,15 @@ export const register: Register = (on, rawOptions) => {
                 {o.showReset && chip.resetsInMs !== undefined && <Text dimColor>{untilReset(chip.resetsInMs)}</Text>}
               </Box>
             ))}
+          {timer && (
+            <Box key="turn" flexDirection="row" alignItems="center" gap={1} {...frame}>
+              <Text color={timer.isRunning ? COLOR.info : undefined} dimColor={!timer.isRunning}>
+                ⏱
+              </Text>
+              <Text bold={timer.isRunning}>{timer.time}</Text>
+              {timer.rest && <Text dimColor>{timer.rest.replace(/^ · /, '')}</Text>}
+            </Box>
+          )}
           {gear}
         </Box>
         {settings}

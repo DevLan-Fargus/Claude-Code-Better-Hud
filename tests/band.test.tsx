@@ -450,3 +450,136 @@ test('a finished task list fades out when a new request comes', async ($, on) =>
   expect(await ui.find({ type: 'Text', text: /^Tâches$/ })).toBeUndefined()
   await ui.unmount()
 })
+
+const mountBand = ($: Parameters<TestBody>[0], surface: 'terminal' | 'desktop' = 'terminal') =>
+  $.ui.mount({ plugin: 'better-hud', surface, component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 10 } } as never)
+
+test('a limit whose window has reset shows 0 % with no pace, and the reset is announced', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const toasts: string[] = []
+  on('ui.toast', ($, e) => {
+    toasts.push(String((e as { text?: string }).text ?? JSON.stringify(e)))
+    return { value: undefined } as never
+  })
+  on('fs.write', () => undefined as never)
+  // The last API response: 5h at 92 %, its window ending at 01:30.
+  on('session.usage', () => ({ value: { ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: 92, resetsAt: '2026-10-05T01:30:00Z' }] } }) as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  let ui = await mountBand($)
+  expect(await ui.find({ type: 'Text', text: /^92%$/ })).toBeDefined()
+  await ui.unmount()
+
+  // An hour later, with no new request: the window is over.
+  await clock.advance(60 * 60_000)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  ui = await mountBand($)
+  expect(await ui.find({ type: 'Text', text: /^0%$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^ ?[+-]\d/ })).toBeUndefined()
+  await ui.unmount()
+  expect(toasts.some(text => /5h : limite remise à zéro/.test(text))).toBe(true)
+})
+
+test('a toast warns when a limit passes 80 %, once', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const toasts: string[] = []
+  on('ui.toast', ($, e) => {
+    toasts.push(String((e as { text?: string }).text ?? JSON.stringify(e)))
+    return { value: undefined } as never
+  })
+  on('fs.write', () => undefined as never)
+  let percent = 70
+  on('session.usage', () => ({ value: { ...USAGE, rateLimits: [{ kind: 'seven_day', percentUsed: percent, resetsAt: '2026-10-11T09:00:00Z' }] } }) as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  const measure = async () => {
+    await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+    await clock.advance(1_000)
+  }
+  await measure()
+  percent = 83
+  await measure()
+  await measure()
+  expect(toasts.filter(text => /Week : 83 % utilisé, remise à zéro dans 6j/.test(text)).length).toBe(1)
+})
+
+test('the ⏱ chip counts the running turn, then shows the last one', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  on('fs.write', () => undefined as never)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  on('turn.start', ($, e) => ({ turnId: (e as { turnId: string }).turnId }) as never)
+  on('turn.complete', () => ({ text: '' }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await $.turn.start({ text: 'go', turnId: 't1' } as never)
+  await clock.advance(72_000)
+  let ui = await mountBand($)
+  expect(await ui.find({ type: 'Text', text: /^1m12s$/ })).toBeDefined()
+  await ui.unmount()
+
+  await $.turn.complete({
+    turnId: 't1',
+    reason: 'end_turn',
+    answer: '',
+    durationMs: 38_000,
+    isAborted: false,
+    usage: { model: 'm', input_tokens: 1_000, output_tokens: 3_000, cache_read_input_tokens: 37_000, cache_creation_input_tokens: 2_000 },
+  } as never)
+  await clock.advance(1_000)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    ui = await mountBand($, surface)
+    expect(await ui.find({ type: 'Text', text: /^38s$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /40k→3k · cache 93%/ })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('/clear empties the band; a refused TaskUpdate and an idle teammate change nothing', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  on('fs.write', () => undefined as never)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  on('session.end', ($, e) => ({ sessionId: (e as { sessionId: string }).sessionId }) as never)
+  on('agent.list', () => ({ value: [{ id: 'mate', description: 'Relire', type: 'teammate', status: 'idle' }] }) as never)
+  on('tool.call', ($, e) => {
+    const tool = (e as { tool: string }).tool
+    if (tool === 'TaskCreate') return { result: { task: { id: '1', subject: 'Écrire' } }, text: 'ok' } as never
+    if (tool === 'TaskUpdate') return { result: { success: false, taskId: '1', updatedFields: [], error: 'blocked' }, text: 'no' } as never
+    return { result: {}, text: 'ok' } as never
+  })
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await $.tool.call({ tool: 'TaskCreate', subject: 'Écrire', description: '' } as never)
+  await $.tool.call({ tool: 'TaskUpdate', taskId: '1', status: 'completed' } as never)
+  await clock.advance(6_000)
+  let ui = await mountBand($)
+  // The task stays at 0 %; the idle teammate is not counted as done.
+  expect(await ui.findAll({ type: 'Text', text: /^0%$/ })).toHaveLength(2)
+  expect(await ui.find({ type: 'Text', text: /1 en cours/ })).toBeDefined()
+  await ui.unmount()
+
+  await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
+  ui = await mountBand($)
+  expect(await ui.find({ type: 'Text', text: /Écrire/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Tâches/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('short labels keep both meters within the terminal row', { options: { fullLabels: false } } as never, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  on('fs.write', () => undefined as never)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  on('agent.list', () => ({ value: [{ id: 'a1', description: 'Explorer le dépôt', type: 'Explore', status: 'running' }] }) as never)
+  on('tool.call', () => ({ result: {}, text: 'ok' }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await $.tool.call({ tool: 'mcp__ccd_turn__update_plan', items: [{ content: 'Lire le code', status: 'in_progress' }] } as never)
+  await clock.advance(6_000)
+  const COLUMNS = 100
+  const ui = await $.ui.mount({ plugin: 'better-hud', surface: 'terminal', component: 'AbovePrompt', viewport: { columns: 140, rows: 40 }, props: { hasSurvey: false, isWorking: true, maxRows: 10, bodyColumns: COLUMNS } } as never)
+  const meters = (await ui.findAll({ type: 'Text', text: /^(Tâches|Arrière-plan) .*%/ })) as Array<{ text?: string }>
+  const width = meters.reduce((sum, meter) => sum + (meter.text ?? '').length, 0) + 3 * (meters.length - 1)
+  expect(meters.length).toBe(2)
+  expect(width).toBeLessThan(COLUMNS + 1)
+  await ui.unmount()
+})

@@ -11,12 +11,14 @@ Auteur : **Fargus**
 - **Session** : le coût de la session en dollars et le remplissage de la fenêtre de contexte (par exemple `78k/200k`).
 - **5h** et **Week** : la part utilisée de la limite sur 5 heures et de la limite hebdomadaire, avec une barre colorée (vert, jaune, orange puis rouge).
 - **Pace** : votre rythme de consommation. Il compare la part de la période déjà écoulée à la part du quota déjà utilisée. Positif (vert), vous avez de la marge ; négatif (jaune ou rouge), vous consommez plus vite que le temps ne passe.
-- **Reset** : le temps restant avant la réinitialisation de chaque limite (`45m`, `4h`, `2j`).
+- **Reset** : le temps restant avant la réinitialisation de chaque limite (`45m`, `4h`, `2j`). Une limite déjà réinitialisée s'affiche à 0 %, même avant la demande suivante.
+- **⏱ Chrono** : pendant que Claude travaille, le temps écoulé du tour (`1m12s`). Ensuite, le temps du dernier tour, ses tokens en entrée et en sortie (`41k→3k`) et la part lue depuis le cache.
+- **Alertes** : une notification quand la limite de 5 heures ou la limite hebdomadaire passe 80 %, puis 90 %, et quand elle est remise à zéro.
 - **⚡ Chargés** : pendant 15 secondes, une ligne tout en haut nomme le skill, l'agent de plugin ou le connecteur (MCP) qui vient de servir, ou les outils que Claude vient de charger, avec le plugin d'où ils viennent. Elle se cache seule 15 secondes après le dernier usage, en fondu.
 - **Tâches** : l'avancement en % de la liste de tâches en cours (TodoWrite, TaskCreate/TaskUpdate, ou la liste de l'app de bureau), avec la tâche en cours.
 - **Arrière-plan** : l'avancement en % du travail lancé en fond (sous-agents, commandes Bash ou PowerShell en arrière-plan, moniteurs, workflows), avec le nombre de tâches en cours.
 
-Une ligne qui s'en va ne disparaît pas d'un coup : elle s'estompe en fondu (les couleurs passent aux teintes atténuées du thème, puis la ligne s'efface). C'est le cas de la ligne Chargés, et des lignes Tâches et Arrière-plan quand une nouvelle demande les remet à zéro.
+Une ligne qui s'en va ne disparaît pas d'un coup : elle s'estompe en fondu (les couleurs passent aux teintes atténuées du thème, puis la ligne s'efface). C'est le cas de la ligne Chargés, et des lignes Tâches et Arrière-plan quand une nouvelle demande les remet à zéro. Après un `/clear`, le bandeau repart vide.
 
 Les barres sont élastiques : moins il y a d'éléments affichés, plus elles s'allongent pour occuper la ligne ; plus il y en a, plus elles raccourcissent.
 
@@ -24,7 +26,7 @@ Le mod écrit aussi les limites lues dans `~/.claude/scripts/statusline/data/usa
 
 ## Réglages
 
-Cliquez sur **⚙** au bout du bandeau : une rangée de boutons permet d'afficher ou de masquer Session, 5h, Week, Barres, Pace, Reset et Tâches, de passer en texte entier ou court, et d'afficher ou non la ligne Chargés. Le choix s'applique tout de suite et reste enregistré d'une session à l'autre.
+Cliquez sur **⚙** au bout du bandeau : une rangée de boutons permet d'afficher ou de masquer Session, 5h, Week, Barres, Pace, Reset et Tâches, de passer en texte entier ou court, et d'afficher ou non la ligne Chargés, le chrono et les alertes. Le choix s'applique tout de suite et reste enregistré d'une session à l'autre.
 
 Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, sous `pluginConfigs` :
 
@@ -39,6 +41,8 @@ Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, so
 | `showProgress` | booléen | `true` | Affiche les lignes Tâches et Arrière-plan |
 | `fullLabels` | booléen | `true` | Texte entier : la tâche en cours et tout le travail en arrière-plan, sur plusieurs lignes si besoin. Désactivé : version courte, coupée à 40 caractères |
 | `showLoaded` | booléen | `true` | Affiche pendant 15 s les skills, agents de plugin, connecteurs et outils chargés |
+| `showTurn` | booléen | `true` | Affiche le chrono du tour en cours, puis les chiffres du dernier tour |
+| `limitAlerts` | booléen | `true` | Notifie quand une limite passe 80 % et 90 %, et quand elle est remise à zéro |
 | `sessionLabel` | texte | `S` | Libellé du bloc Session |
 | `fiveHourLabel` | texte | `5h` | Libellé du bloc 5 heures |
 | `weekLabel` | texte | `Week` | Libellé du bloc hebdomadaire |
@@ -58,7 +62,7 @@ Exemple :
 
 ## Installation
 
-Il faut Claude Code avec les mods activés : le terminal, l'app de bureau et l'extension VS Code dessinent tous le bandeau. Rien d'autre n'est à installer.
+Il faut Claude Code avec les mods activés : le terminal et l'app de bureau dessinent le bandeau (l'extension VS Code ne l'affiche pas). Rien d'autre n'est à installer.
 
 À l'invite d'une session Claude Code dans le terminal :
 
