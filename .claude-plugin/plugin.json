@@ -56,12 +56,6 @@
       "description": "Show task and background labels in full, wrapping onto more lines; off cuts them short.",
       "default": true
     },
-    "transparentBackground": {
-      "type": "boolean",
-      "title": "Transparent background",
-      "description": "Draw the chips with no frame or fill (desktop and VS Code).",
-      "default": false
-    },
     "sessionLabel": {
       "type": "string",
       "title": "Session label",

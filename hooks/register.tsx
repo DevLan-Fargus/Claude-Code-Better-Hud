@@ -26,7 +26,6 @@ type Options = {
   showReset: boolean
   showProgress: boolean
   fullLabels: boolean
-  transparentBackground: boolean
   sessionLabel: string
   fiveHourLabel: string
   weekLabel: string
@@ -42,7 +41,6 @@ const DEFAULTS: Options = {
   showReset: true,
   showProgress: true,
   fullLabels: true,
-  transparentBackground: false,
   sessionLabel: 'S',
   fiveHourLabel: '5h',
   weekLabel: 'Week',
@@ -59,7 +57,6 @@ const SWITCHES = [
   ['showReset', 'Reset'],
   ['showProgress', 'Tâches'],
   ['fullLabels', 'Texte entier'],
-  ['transparentBackground', 'Fond transparent'],
 ] as const satisfies ReadonlyArray<readonly [keyof Overrides, string]>
 
 type Switch = (typeof SWITCHES)[number][0]
@@ -535,14 +532,12 @@ function barImage(percent: number, color: string, width: number) {
   )
 }
 
-/** The context window: a pill with the token count inside. Transparent swaps the dark fill for an outline. */
-function pillImage(context: NonNullable<Usage['context']>, width: number, isTransparent: boolean) {
+/** The context window: a pill with the token count inside. */
+function pillImage(context: NonNullable<Usage['context']>, width: number) {
   const fill = clampFill(context.percent, width)
   const r = PILL_HEIGHT / 2
-  const clip = `hud-pill-${width}-${fill}-${isTransparent ? 't' : 'f'}`
-  const back = isTransparent
-    ? `<rect x="0.5" y="0.5" width="${width - 1}" height="${PILL_HEIGHT - 1}" rx="${r - 0.5}" fill="none" stroke="${COLOR.track}" stroke-opacity="0.6"/>`
-    : `<rect width="${width}" height="${PILL_HEIGHT}" fill="${COLOR.pill}"/>`
+  const clip = `hud-pill-${width}-${fill}`
+  const back = `<rect width="${width}" height="${PILL_HEIGHT}" fill="${COLOR.pill}"/>`
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${PILL_HEIGHT}" viewBox="0 0 ${width} ${PILL_HEIGHT}">` +
     `<defs><clipPath id="${clip}"><rect width="${width}" height="${PILL_HEIGHT}" rx="${r}"/></clipPath></defs>` +
@@ -736,7 +731,6 @@ export const register: Register = (on, rawOptions) => {
           <Button
             key={`toggle-${field}`}
             label={`${o[field] ? '✓' : '·'} ${label}`}
-            {...(o.transparentBackground ? { plain: true as const } : {})}
             dimColor={!o[field]}
             onPress={() => setSwitch($, field, !o[field])}
           />
@@ -795,10 +789,7 @@ export const register: Register = (on, rawOptions) => {
     }
 
     const { Svg } = $.ui.resolve(e)
-    const isClear = o.transparentBackground
-    // Transparent drops the frame (the desktop paints an unknown border color white) and puts
-    // padding where the border was, so the rows keep the same height and spacing.
-    const frame = isClear ? { paddingX: 2, paddingY: 1 } : { borderStyle: 'round', borderDimColor: true, paddingX: 1 }
+    const frame = { borderStyle: 'round', borderDimColor: true, paddingX: 1 }
     const desk: Metrics = { unit: DESKTOP_CELL, chipGap: 1, partGap: 1, frame: 4, tail: 4, min: 3, max: 34 }
     const size = barLength(columns, pieces, desk)
     const chipBar = Math.max(24, size)
@@ -847,7 +838,7 @@ export const register: Register = (on, rawOptions) => {
               <Text dimColor>{o.sessionLabel}</Text>
               {context && (
                 <Svg
-                  source={pillImage(context, pill, isClear)}
+                  source={pillImage(context, pill)}
                   alt={`Contexte ${contextText(context)}`}
                   width={pill}
                   height={PILL_HEIGHT}

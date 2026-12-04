@@ -17,7 +17,6 @@ export type Overrides = {
   showReset?: boolean
   showProgress?: boolean
   fullLabels?: boolean
-  transparentBackground?: boolean
 }
 
 /** One item of the session's task list: TodoWrite, TaskCreate/TaskUpdate or the desktop app's plan. */

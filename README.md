@@ -21,7 +21,7 @@ Le mod écrit aussi les limites lues dans `~/.claude/scripts/statusline/data/usa
 
 ## Réglages
 
-Cliquez sur **⚙** au bout du bandeau : une rangée de boutons permet d'afficher ou de masquer Session, 5h, Week, Barres, Pace, Reset et Tâches, de passer en texte entier ou court, et de rendre le fond transparent. Le choix s'applique tout de suite et reste enregistré d'une session à l'autre.
+Cliquez sur **⚙** au bout du bandeau : une rangée de boutons permet d'afficher ou de masquer Session, 5h, Week, Barres, Pace, Reset et Tâches et de passer en texte entier ou court. Le choix s'applique tout de suite et reste enregistré d'une session à l'autre.
 
 Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, sous `pluginConfigs` :
 
@@ -35,7 +35,6 @@ Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, so
 | `showReset` | booléen | `true` | Affiche le temps avant réinitialisation |
 | `showProgress` | booléen | `true` | Affiche les lignes Tâches et Arrière-plan |
 | `fullLabels` | booléen | `true` | Texte entier : la tâche en cours et tout le travail en arrière-plan, sur plusieurs lignes si besoin. Désactivé : version courte, coupée à 40 caractères |
-| `transparentBackground` | booléen | `false` | Fond transparent : les blocs perdent leur cadre, l'espacement entre les lignes reste le même (app de bureau, VS Code). Le grand panneau gris autour du bandeau est dessiné par l'app et ne change pas |
 | `sessionLabel` | texte | `S` | Libellé du bloc Session |
 | `fiveHourLabel` | texte | `5h` | Libellé du bloc 5 heures |
 | `weekLabel` | texte | `Week` | Libellé du bloc hebdomadaire |
