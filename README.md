@@ -12,8 +12,8 @@ Auteur : **Fargus**
 - **5h** et **Week** : la part utilisée de la limite sur 5 heures et de la limite hebdomadaire, avec une barre colorée (vert, jaune, orange puis rouge).
 - **Plafond** : la part utilisée du plafond de dépenses, quand votre compte passe par une passerelle qui en fixe un.
 - **◆ Modèle** : le modèle de la conversation et son effort (`Opus 5.5 · high`).
-- **Pace** : votre rythme de consommation. Il compare la part de la période déjà écoulée à la part du quota déjà utilisée. Positif (vert), vous avez de la marge ; négatif (jaune ou rouge), vous consommez plus vite que le temps ne passe.
-- **Reset** : le temps restant avant la réinitialisation de chaque limite (`45m`, `4h`, `2j`). Une limite déjà réinitialisée s'affiche à 0 %, même avant la demande suivante.
+- **Rythme** : votre rythme de consommation. Il compare la part de la période déjà écoulée à la part du quota déjà utilisée. Positif (vert), vous avez de la marge ; négatif (jaune ou rouge), vous consommez plus vite que le temps ne passe.
+- **Remise à zéro** : le temps restant avant la réinitialisation de chaque limite (`45m`, `4h`, `2j`). Une limite déjà réinitialisée s'affiche à 0 %, même avant la demande suivante.
 - **⏱ Chrono** : pendant que Claude travaille, le temps écoulé du tour (`1m12s`). Ensuite, le temps du dernier tour, ses tokens en entrée et en sortie (`41k→3k`) et la part lue depuis le cache.
 - **Alertes** : une notification quand la limite de 5 heures, la limite hebdomadaire ou le plafond passe 80 %, puis 90 %, et quand elle est remise à zéro.
 - **⚡ Chargés** : pendant 15 secondes, une ligne tout en haut nomme le skill, l'agent de plugin ou le connecteur (MCP) qui vient de servir, ou les outils que Claude vient de charger, avec le plugin d'où ils viennent. Elle se cache seule 15 secondes après le dernier usage, en fondu.
@@ -36,7 +36,7 @@ Une ligne qui s'en va ne disparaît pas d'un coup : elle s'estompe lentement, en
 - **Dégradés** : dans l'app de bureau, les barres des limites passent du vert à leur couleur.
 - **Pastilles** : dans l'app de bureau, chaque élément de la ligne Chargés a sa pastille, colorée selon son type (skill en bleu, agent en violet, connecteur en turquoise, outil en gris, erreur en rouge).
 - **Courbe** : à côté de 5h, une petite courbe de la limite sur les 5 dernières heures (option `Courbe`, ou `showSparkline` dans `/config`, pour l'enlever).
-- **Styles** : Standard (puces encadrées), Minimal (texte seul, sans cadres ni dégradés) ou Néon (couleurs vives, cadres colorés), au bouton **Style** de la rangée ⚙ ou avec `/hud style neon`.
+- **Styles** : Standard (puces encadrées), Minimal (texte seul, sans cadres ni dégradés) ou Néon (couleurs vives, cadres colorés), au bouton **Style** du panneau ⚙ ou avec `/hud style neon`.
 - **Couleurs du thème** : le texte du bandeau prend les couleurs du thème de Claude Code (succès, avertissement, erreur…) au lieu de sa palette. Les barres de l'app de bureau gardent la leur.
 
 Les barres sont élastiques : moins il y a d'éléments affichés, plus elles s'allongent pour occuper la ligne ; plus il y en a, plus elles raccourcissent.
@@ -45,7 +45,18 @@ Le mod écrit aussi les limites lues dans `~/.claude/scripts/statusline/data/usa
 
 ## Réglages
 
-Cliquez sur **⚙** au bout du bandeau : une rangée de boutons permet d'afficher ou de masquer Session, 5h, Week, Barres, Pace, Reset et Tâches, de passer en texte entier ou court, et d'afficher ou non la ligne Chargés, le chrono, les alertes, le modèle, le coût du jour, le plafond, les erreurs, la courbe et les couleurs du thème, et de changer de style. Le choix s'applique tout de suite et reste enregistré d'une session à l'autre. Une option changée dans `/config` s'applique aussi tout de suite.
+Cliquez sur **⚙** au bout du bandeau : les options s'affichent en quatre lignes, une par groupe.
+
+| Groupe | Options |
+| --- | --- |
+| Limites | 5h · Semaine · Barres · Rythme · Remise à zéro · Courbe · Plafond · Alertes |
+| Session | Coût · Jour · Modèle · Chrono |
+| Activité | Tâches · Texte entier · Chargés · Erreurs |
+| Apparence | Style · Couleurs du thème |
+
+✓ veut dire affiché, · masqué. Une option sans effet pour le moment est marquée ◌ et grisée : par exemple Barres, Rythme et Remise à zéro quand 5h et Semaine sont tous deux masqués, Courbe sans 5h, Jour sans Coût, Texte entier sans Tâches. Elle reste cliquable.
+
+Le choix s'applique tout de suite et reste enregistré d'une session à l'autre. Une option changée dans `/config` s'applique aussi tout de suite, et l'emporte sur le choix fait au ⚙ pour cette option. Dans l'ordre, la dernière qui parle gagne : la valeur par défaut, `/config` au début de la session, ses changements depuis, puis le ⚙ et `/hud`.
 
 ### La commande /hud
 
@@ -53,36 +64,43 @@ Cliquez sur **⚙** au bout du bandeau : une rangée de boutons permet d'affiche
 | --- | --- |
 | `/hud` | Masque ou réaffiche le bandeau |
 | `/hud on`, `/hud off` | L'affiche ou le masque |
-| `/hud <option> on` ou `off` | Affiche ou masque une option, par exemple `/hud chrono off` ou `/hud week on` |
+| `/hud <option> on` ou `off` | Affiche ou masque une option, par exemple `/hud chrono off` ou `/hud semaine on` |
 | `/hud style [standard|minimal|neon]` | Change de style (sans nom : le suivant) |
-| `/hud list` | L'état de chaque option |
+| `/hud list` | L'état de chaque option, groupe par groupe |
+| `/hud défaut` | Remet chaque option du ⚙ à sa valeur par défaut |
 
-Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, sous `pluginConfigs` :
+`/hud` reconnaît aussi les anciens noms (`week`, `pace`, `reset`, `session`) et les clés de `/config` (`showWeek`).
 
-| Option | Type | Par défaut | Rôle |
-| --- | --- | --- | --- |
-| `showSession` | booléen | `true` | Affiche le bloc Session (coût et contexte) |
-| `showFiveHour` | booléen | `true` | Affiche la limite de 5 heures |
-| `showWeek` | booléen | `true` | Affiche la limite hebdomadaire |
-| `showBars` | booléen | `true` | Dessine les barres dans les blocs |
-| `showPace` | booléen | `true` | Affiche le rythme (Pace) |
-| `showReset` | booléen | `true` | Affiche le temps avant réinitialisation |
-| `showProgress` | booléen | `true` | Affiche les lignes Tâches et Arrière-plan |
-| `fullLabels` | booléen | `true` | Texte entier : les tâches et le travail en arrière-plan empilés, un par ligne. Désactivé : version courte, coupée à 40 caractères |
-| `showLoaded` | booléen | `true` | Affiche pendant 15 s les skills, agents de plugin, connecteurs et outils chargés |
-| `showTurn` | booléen | `true` | Affiche le chrono du tour en cours, puis les chiffres du dernier tour |
-| `limitAlerts` | booléen | `true` | Notifie quand une limite passe 80 % et 90 %, et quand elle est remise à zéro |
-| `showModel` | booléen | `true` | Affiche le modèle et l'effort |
-| `showDaily` | booléen | `true` | Affiche le coût de la journée, toutes sessions confondues |
-| `showSpend` | booléen | `true` | Affiche le plafond de dépenses, s'il existe |
-| `showIssues` | booléen | `true` | Affiche les erreurs d'outils et les permissions en attente |
-| `showSparkline` | booléen | `true` | Affiche la courbe de la limite de 5 heures |
-| `themeColors` | booléen | `false` | Prend les couleurs du thème pour le texte |
-| `style` | texte | `standard` | `standard`, `minimal` ou `neon` |
-| `sessionLabel` | texte | `S` | Libellé du bloc Session |
-| `fiveHourLabel` | texte | `5h` | Libellé du bloc 5 heures |
-| `weekLabel` | texte | `Week` | Libellé du bloc hebdomadaire |
-| `refreshSeconds` | nombre | `30` | Intervalle de relecture de la consommation (5 s minimum) |
+### Dans /config
+
+Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, sous `pluginConfigs`. Leur titre commence par leur groupe (`Limites · Semaine`). Le groupe **Avancé** n'existe que là : les libellés des puces et l'intervalle de relecture.
+
+| Groupe | Option | Type | Par défaut | Rôle |
+| --- | --- | --- | --- | --- |
+| Limites | `showFiveHour` | booléen | `true` | 5h : la limite de 5 heures |
+| Limites | `showWeek` | booléen | `true` | Semaine : la limite hebdomadaire |
+| Limites | `showBars` | booléen | `true` | Barres : les barres dans les puces 5h et Semaine |
+| Limites | `showPace` | booléen | `true` | Rythme : le rythme de consommation (+/-) |
+| Limites | `showReset` | booléen | `true` | Remise à zéro : le temps avant que chaque limite reparte à zéro |
+| Limites | `showSparkline` | booléen | `true` | Courbe : la limite de 5 heures sur les 5 dernières heures |
+| Limites | `showSpend` | booléen | `true` | Plafond : le plafond de dépenses, s'il existe |
+| Limites | `limitAlerts` | booléen | `true` | Alertes : une notification à 80 % et 90 %, et à la remise à zéro |
+| Session | `showSession` | booléen | `true` | Coût : le coût de la session et le contexte |
+| Session | `showDaily` | booléen | `true` | Jour : le coût de la journée, toutes sessions confondues |
+| Session | `showModel` | booléen | `true` | Modèle : le modèle et l'effort |
+| Session | `showTurn` | booléen | `true` | Chrono : le temps du tour en cours, puis les chiffres du dernier tour |
+| Activité | `showProgress` | booléen | `true` | Tâches : les lignes Tâches et Arrière-plan |
+| Activité | `fullLabels` | booléen | `true` | Texte entier : les tâches et le travail en arrière-plan empilés, un par ligne. Désactivé : version courte, coupée à 40 caractères |
+| Activité | `showLoaded` | booléen | `true` | Chargés : pendant 15 s, les skills, agents de plugin, connecteurs et outils chargés |
+| Activité | `showIssues` | booléen | `true` | Erreurs : les erreurs d'outils et les permissions en attente |
+| Apparence | `style` | texte | `standard` | Style : `standard`, `minimal` ou `neon` |
+| Apparence | `themeColors` | booléen | `false` | Couleurs du thème : le texte dans les couleurs du thème |
+| Avancé | `sessionLabel` | texte | `S` | Libellé de la puce du coût |
+| Avancé | `fiveHourLabel` | texte | `5h` | Libellé de la puce 5 heures |
+| Avancé | `weekLabel` | texte | `Week` | Libellé de la puce hebdomadaire |
+| Avancé | `refreshSeconds` | nombre | `30` | Intervalle de relecture de la consommation (5 s minimum) |
+
+Pour qui modifie le mod : les options sont décrites une seule fois, dans la table `OPTIONS` de `hooks/register.tsx`. `node scripts/check-options.mjs` vérifie que `plugin.json` en reprend les clés, l'ordre, les valeurs par défaut et les titres.
 
 Exemple :
 

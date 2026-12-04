@@ -817,14 +817,58 @@ test('/hud hides the band, shows it again, and flips an option', async ($, on) =
 
   await $.command.run({ command: 'hud', args: '' } as never)
   const { text: week } = await $.command.run({ command: 'hud', args: 'week off' } as never)
-  expect(week).toBe('Week : masqué')
+  expect(week).toBe('Semaine : masqué')
   ui = await mountOn($, 'terminal')
   expect(await ui.find({ type: 'Text', text: /\$1\.23/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^Week ?$/ })).toBeUndefined()
   await ui.unmount()
   const { text: list } = await $.command.run({ command: 'hud', args: 'list' } as never)
-  expect(list).toMatch(/· Week/)
+  expect(list).toMatch(/· Semaine/)
   expect(list).toMatch(/✓ Modèle/)
+})
+
+test('the ⚙ panel groups its options; one with no effect shows ◌', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await mountOn($, surface)
+    // The panel's state is the session's: open once, it stays open on the other surface.
+    if (surface === 'terminal') await ui.press({ key: 'gear' })
+    for (const group of ['Limites', 'Session', 'Activité', 'Apparence']) {
+      expect(await ui.find({ type: 'Text', text: new RegExp(`^${group}$`) })).toBeDefined()
+    }
+    expect(await ui.find({ type: 'Text', text: /^Avancé/ })).toBeUndefined()
+    // The desktop's Buttons stand taller than a line: its rows keep a gap so they do not overlap.
+    expect((await ui.find({ type: 'Box', key: 'settings' }))?.props.rowGap).toBe(surface === 'desktop' ? 1 : 0)
+    expect((await ui.find({ type: 'Button', key: 'toggle-showBars' }))?.props.label).toBe('✓ Barres')
+    await ui.unmount()
+  }
+  await $.command.run({ command: 'hud', args: '5h off' } as never)
+  await $.command.run({ command: 'hud', args: 'semaine off' } as never)
+  const ui = await mountOn($, 'desktop')
+  const bars = await ui.find({ type: 'Button', key: 'toggle-showBars' })
+  expect(bars?.props.label).toBe('◌ Barres')
+  expect(bars?.props.dimColor).toBe(true)
+  await ui.unmount()
+  expect((await $.command.run({ command: 'hud', args: 'list' } as never)).text).toMatch(/^Limites : · 5h · · Semaine · ✓ Barres \(sans effet\)/)
+})
+
+test('/hud knows the older names, and /hud défaut puts every option back', async ($, on) => {
+  await quietBand($, on)
+  expect((await $.command.run({ command: 'hud', args: 'pace off' } as never)).text).toBe('Rythme : masqué')
+  expect((await $.command.run({ command: 'hud', args: 'session off' } as never)).text).toBe('Coût : masqué')
+  await $.command.run({ command: 'hud', args: 'style neon' } as never)
+  let list = (await $.command.run({ command: 'hud', args: 'list' } as never)).text
+  expect(list).toMatch(/· Rythme/)
+  expect(list).toMatch(/Style : Néon/)
+  list = (await $.command.run({ command: 'hud', args: 'défaut' } as never)).text
+  expect(list).toMatch(/^Options remises par défaut/)
+  expect(list).toMatch(/✓ Rythme/)
+  expect(list).toMatch(/✓ Coût/)
+  expect(list).toMatch(/Style : Standard/)
+  expect(list).toMatch(/· Couleurs du thème/)
 })
 
 test('a /config change applies at once, over a ⚙ switch', async ($, on) => {

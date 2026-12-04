@@ -45,78 +45,64 @@ const PLUGIN = 'better-hud'
 const STYLES = ['standard', 'minimal', 'neon'] as Style[]
 const STYLE_LABEL: Record<Style, string> = { standard: 'Standard', minimal: 'Minimal', neon: 'Néon' }
 
-type Options = {
-  showSession: boolean
-  showFiveHour: boolean
-  showWeek: boolean
-  showBars: boolean
-  showPace: boolean
-  showReset: boolean
-  showProgress: boolean
-  fullLabels: boolean
-  showLoaded: boolean
-  showTurn: boolean
-  limitAlerts: boolean
-  showModel: boolean
-  showDaily: boolean
-  showSpend: boolean
-  showIssues: boolean
-  showSparkline: boolean
-  themeColors: boolean
-  style: Style
-  sessionLabel: string
-  fiveHourLabel: string
-  weekLabel: string
-  refreshSeconds: number
-}
+/** The ⚙ panel's rows, in order; Avancé is left to /config. */
+const GROUPS = ['Limites', 'Session', 'Activité', 'Apparence', 'Avancé'] as const
+type Group = (typeof GROUPS)[number]
 
-const DEFAULTS: Options = {
-  showSession: true,
-  showFiveHour: true,
-  showWeek: true,
-  showBars: true,
-  showPace: true,
-  showReset: true,
-  showProgress: true,
-  fullLabels: true,
-  showLoaded: true,
-  showTurn: true,
-  limitAlerts: true,
-  showModel: true,
-  showDaily: true,
-  showSpend: true,
-  showIssues: true,
-  showSparkline: true,
-  themeColors: false,
-  style: 'standard',
-  sessionLabel: 'S',
-  fiveHourLabel: '5h',
-  weekLabel: 'Week',
-  refreshSeconds: 30,
-}
+/**
+ * Every option, once: its key in /config, its name in the ⚙ panel and /hud, its group and its
+ * default. `needs`: it shows nothing while none of those options is on. `aliases`: older names
+ * /hud still knows. The manifest's userConfig lists the same keys, defaults and order.
+ */
+export const OPTIONS = [
+  { key: 'showFiveHour', label: '5h', group: 'Limites', value: true },
+  { key: 'showWeek', label: 'Semaine', group: 'Limites', value: true, aliases: ['week'] },
+  { key: 'showBars', label: 'Barres', group: 'Limites', value: true, needs: ['showFiveHour', 'showWeek'] },
+  { key: 'showPace', label: 'Rythme', group: 'Limites', value: true, needs: ['showFiveHour', 'showWeek'], aliases: ['pace'] },
+  { key: 'showReset', label: 'Remise à zéro', group: 'Limites', value: true, needs: ['showFiveHour', 'showWeek'], aliases: ['reset'] },
+  { key: 'showSparkline', label: 'Courbe', group: 'Limites', value: true, needs: ['showFiveHour'] },
+  { key: 'showSpend', label: 'Plafond', group: 'Limites', value: true },
+  { key: 'limitAlerts', label: 'Alertes', group: 'Limites', value: true },
+  { key: 'showSession', label: 'Coût', group: 'Session', value: true, aliases: ['session'] },
+  { key: 'showDaily', label: 'Jour', group: 'Session', value: true, needs: ['showSession'] },
+  { key: 'showModel', label: 'Modèle', group: 'Session', value: true },
+  { key: 'showTurn', label: 'Chrono', group: 'Session', value: true },
+  { key: 'showProgress', label: 'Tâches', group: 'Activité', value: true },
+  { key: 'fullLabels', label: 'Texte entier', group: 'Activité', value: true, needs: ['showProgress'] },
+  { key: 'showLoaded', label: 'Chargés', group: 'Activité', value: true },
+  { key: 'showIssues', label: 'Erreurs', group: 'Activité', value: true },
+  { key: 'style', label: 'Style', group: 'Apparence', value: 'standard' },
+  { key: 'themeColors', label: 'Couleurs du thème', group: 'Apparence', value: false },
+  { key: 'sessionLabel', label: 'Libellé du coût', group: 'Avancé', value: 'S' },
+  { key: 'fiveHourLabel', label: 'Libellé 5h', group: 'Avancé', value: '5h' },
+  { key: 'weekLabel', label: 'Libellé semaine', group: 'Avancé', value: 'Week' },
+  { key: 'refreshSeconds', label: 'Actualisation (secondes)', group: 'Avancé', value: 30 },
+] as const satisfies ReadonlyArray<{
+  key: string
+  label: string
+  group: Group
+  value: boolean | string | number
+  needs?: readonly string[]
+  aliases?: readonly string[]
+}>
 
-/** The buttons of the ⚙ row, in order. Each one flips a boolean option. */
-const SWITCHES = [
-  ['showSession', 'Session'],
-  ['showFiveHour', '5h'],
-  ['showWeek', 'Week'],
-  ['showBars', 'Barres'],
-  ['showPace', 'Pace'],
-  ['showReset', 'Reset'],
-  ['showProgress', 'Tâches'],
-  ['fullLabels', 'Texte entier'],
-  ['showLoaded', 'Chargés'],
-  ['showTurn', 'Chrono'],
-  ['limitAlerts', 'Alertes'],
-  ['showModel', 'Modèle'],
-  ['showDaily', 'Jour'],
-  ['showSpend', 'Plafond'],
-  ['showIssues', 'Erreurs'],
-  ['showSparkline', 'Courbe'],
-  ['themeColors', 'Couleurs du thème'],
-] as const satisfies ReadonlyArray<readonly [keyof Overrides, string]>
+type Option = (typeof OPTIONS)[number]
+type OptionKey = Option['key']
+type Widen<T> = T extends boolean ? boolean : T extends number ? number : string
 
-type Switch = (typeof SWITCHES)[number][0]
+type Options = { [O in Option as O['key']]: O['key'] extends 'style' ? Style : Widen<O['value']> }
+
+/** The boolean options of the ⚙ panel, which a press or `/hud <option> on|off` flips. */
+type SwitchOption = Extract<Option, { value: boolean }>
+type Choice = Partial<Record<OptionKey, boolean | string>>
+
+const DEFAULTS = Object.fromEntries(OPTIONS.map(option => [option.key, option.value])) as Options
+const PANEL_KEYS = OPTIONS.filter(option => option.group !== 'Avancé').map(option => option.key) as OptionKey[]
+const isSwitch = (option: Option): option is SwitchOption => typeof option.value === 'boolean'
+
+/** An option the band ignores just now: none of the options it needs is on. */
+const idle = (option: Option, o: Options) =>
+  'needs' in option && !option.needs.some(key => o[key as OptionKey] === true)
 
 /** Keeps each option only when it has its default's type; a bad value falls back to the default. */
 function readOptions(raw: unknown): Options {
@@ -435,9 +421,12 @@ async function writeLimitsFile($: EngineInterface, usage: SessionUsage, now: num
 /** Set by register: the options /config gave; the ⚙ overrides come on top, from the state. */
 let configuredOptions: Options = DEFAULTS
 
-/** The options as they stand: /config's at the start, its changes since, then the ⚙ switches. */
+/**
+ * The options as they stand, the last one winning: defaults, /config as the session began, its
+ * changes since, then the ⚙ panel and /hud.
+ */
 function mergeOptions(config: ConfigValues | undefined, overrides: Overrides | undefined): Options {
-  return { ...readOptions({ ...configuredOptions, ...(config ?? {}) }), ...(overrides ?? {}) }
+  return readOptions({ ...configuredOptions, ...(config ?? {}), ...(overrides ?? {}) })
 }
 
 async function currentOptions($: EngineInterface): Promise<Options> {
@@ -636,48 +625,44 @@ function detailParts(detail: ContextDetail) {
 // ── Settings ──────────────────────────────────────────────────────────────────────────────────
 
 /**
- * Flips one option. It applies at once through the session's overrides. When /config lists the
- * option (an installed plugin), it is written there and left out of the mod's store; a folder
- * loaded with --plugin-dir has no /config row, so the store keeps it across sessions.
+ * Sets options from the ⚙ panel or /hud; they apply at once through the session's overrides.
+ * An option /config lists (an installed plugin) is written there and left out of the mod's store;
+ * a folder loaded with --plugin-dir has no /config row, so the store keeps it across sessions.
  */
-async function setSwitch($: EngineInterface, field: Switch, value: boolean) {
-  const current = await update($, overridesAtom, overrides => ({ ...overrides, [field]: value }))
+async function setOptions($: EngineInterface, changes: Choice) {
+  const current = await update($, overridesAtom, overrides => ({ ...overrides, ...changes }) as Overrides)
   const rows = await $.config.list().catch(() => [])
-  const row = rows.find(item => isOurs(item.provider?.plugin, item.key) && item.key.endsWith(`.${field}`))
-  const written = row ? !(await $.config.set({ key: row.key, value }).catch(() => ({ deny: true }))).deny : false
   const kept: Overrides = { ...current }
-  if (written) delete kept[field]
+  let allWritten = true
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === undefined) continue
+    const row = rows.find(item => isOurs(item.provider?.plugin, item.key) && item.key.endsWith(`.${key}`))
+    const written = row ? !(await $.config.set({ key: row.key, value }).catch(() => ({ deny: true }))).deny : false
+    if (written) delete kept[key]
+    else allWritten = false
+  }
   const saved = await $.store.set(STORE_KEY, kept).then(
     () => true,
     () => false,
   )
-  if (!saved && !written) await $.ui.toast('Better HUD : réglage non enregistré')
+  if (!saved && !allWritten) await $.ui.toast('Better HUD : réglage non enregistré')
 }
 
 const nextStyle = (style: Style) => STYLES[(STYLES.indexOf(style) + 1) % STYLES.length]!
 
-/** The ⚙ row's Style button and /hud style: like a switch, a choice of three. */
-async function setStyle($: EngineInterface, style: Style) {
-  const current = await update($, overridesAtom, overrides => ({ ...overrides, style }))
-  const rows = await $.config.list().catch(() => [])
-  const row = rows.find(item => isOurs(item.provider?.plugin, item.key) && item.key.endsWith('.style'))
-  const written = row ? !(await $.config.set({ key: row.key, value: style }).catch(() => ({ deny: true }))).deny : false
-  const kept: Overrides = { ...current }
-  if (written) delete kept.style
-  await $.store.set(STORE_KEY, kept).catch(() => undefined)
-}
+/** Every option of the ⚙ panel back to its default; Avancé keeps what /config holds. */
+const resetOptions = ($: EngineInterface) =>
+  setOptions($, Object.fromEntries(PANEL_KEYS.map(key => [key, DEFAULTS[key]])) as Choice)
 
-async function restoreSwitches($: EngineInterface) {
-  if ((await $.store.get(HIDDEN_KEY).catch(() => undefined)) === true) await update($, hiddenAtom, () => true)
+/** The ⚙ choices the store kept from an earlier session, each checked against its option. */
+async function restoreOptions($: EngineInterface) {
   const stored = await $.store.get(STORE_KEY).catch(() => undefined)
   if (!stored || typeof stored !== 'object') return
+  const valid = readOptions(stored)
   const restored: Overrides = {}
-  for (const [field] of SWITCHES) {
-    const value = (stored as Record<string, unknown>)[field]
-    if (typeof value === 'boolean') restored[field] = value
+  for (const key of PANEL_KEYS) {
+    if ((stored as Record<string, unknown>)[key] === valid[key]) restored[key] = valid[key] as boolean | string
   }
-  const style = (stored as Record<string, unknown>).style
-  if (STYLES.includes(style as Style)) restored.style = style as Style
   await update($, overridesAtom, () => restored)
 }
 
@@ -686,7 +671,7 @@ const isOurs = (plugin: string | undefined, key: string) =>
   plugin === PLUGIN || plugin?.startsWith(`${PLUGIN}@`) === true || /^better-hud[.@]/.test(key)
 
 /**
- * A /config change applies at once: its value joins the session's, and a ⚙ switch of the same
+ * A /config change applies at once: its value joins the session's, and a ⚙ choice of the same
  * option steps aside for it. The refresh interval starts over at its new pace.
  */
 async function configChanged($: EngineInterface, key: string, value: unknown) {
@@ -695,7 +680,7 @@ async function configChanged($: EngineInterface, key: string, value: unknown) {
   const config = await update($, configAtom, config => ({ ...config, [field]: value as boolean | string | number }))
   await update($, overridesAtom, overrides => {
     if (!(field in overrides)) return overrides
-    const { [field as keyof Overrides]: _dropped, ...rest } = overrides
+    const { [field]: _dropped, ...rest } = overrides
     return rest
   })
   if (field === 'refreshSeconds') scheduleUsage($, mergeOptions(config, {}).refreshSeconds)
@@ -706,6 +691,10 @@ async function configChanged($: EngineInterface, key: string, value: unknown) {
 async function setHidden($: EngineInterface, hidden: boolean) {
   await update($, hiddenAtom, () => hidden)
   await $.store.set(HIDDEN_KEY, hidden).catch(() => undefined)
+}
+
+async function restoreHidden($: EngineInterface) {
+  if ((await $.store.get(HIDDEN_KEY).catch(() => undefined)) === true) await update($, hiddenAtom, () => true)
 }
 
 /** Accents and case aside: `modele` finds Modèle. */
@@ -720,10 +709,35 @@ const HUD_HELP = [
   '/hud on | off   l’affiche ou le masque',
   '/hud <option> on | off   par exemple /hud chrono off',
   '/hud style [standard|minimal|neon]   change de style',
-  '/hud list       l’état de chaque option',
+  '/hud list       l’état de chaque option, par groupe',
+  '/hud défaut     remet chaque option à sa valeur par défaut',
 ].join('\n')
 
-/** `/hud`, `/hud on|off`, `/hud <option> on|off`, `/hud list`. */
+/** The ⚙ panel as text: one line per group, an option with no effect just now marked so. */
+function describeOptions(o: Options): string {
+  return GROUPS.filter(group => group !== 'Avancé')
+    .map(group => {
+      const items = OPTIONS.filter(option => option.group === group).map(option =>
+        isSwitch(option)
+          ? `${o[option.key] ? '✓' : '·'} ${option.label}${idle(option, o) ? ' (sans effet)' : ''}`
+          : `${option.label} : ${STYLE_LABEL[o.style]}`,
+      )
+      return `${group} : ${items.join(' · ')}`
+    })
+    .join('\n')
+}
+
+/** A switch by its name, its key or an older name: `semaine`, `showWeek`, `week`. */
+function findSwitch(name: string) {
+  return OPTIONS.filter(isSwitch).find(
+    option =>
+      plain(option.label) === name ||
+      plain(option.key) === name ||
+      ('aliases' in option && (option.aliases as readonly string[]).includes(name)),
+  )
+}
+
+/** `/hud`, `/hud on|off`, `/hud <option> on|off`, `/hud style`, `/hud list`, `/hud défaut`. */
 async function runHud($: EngineInterface, args: string): Promise<string> {
   const words = args.trim().split(/\s+/).filter(Boolean)
   const state = (word: string | undefined) =>
@@ -738,24 +752,27 @@ async function runHud($: EngineInterface, args: string): Promise<string> {
     await setHidden($, !shown)
     return shown ? 'Better HUD affiché.' : 'Better HUD masqué. /hud on pour le réafficher.'
   }
-  const o = await currentOptions($)
-  if (words.length === 1 && /^(list|liste|status|etat|état)$/i.test(words[0]!)) {
-    return [...SWITCHES.map(([field, label]) => `${o[field] ? '✓' : '·'} ${label}`), `Style : ${STYLE_LABEL[o.style]}`].join('\n')
+  if (words.length === 1 && /^(list|liste|status|etat)$/.test(plain(words[0]!))) {
+    return describeOptions(await currentOptions($))
   }
+  if (words.length === 1 && /^(defaut|defauts|default|defaults)$/.test(plain(words[0]!))) {
+    await resetOptions($)
+    return `Options remises par défaut.\n${describeOptions(await currentOptions($))}`
+  }
+  const o = await currentOptions($)
   if (plain(words[0]!) === 'style') {
     const wanted = words[1] ? STYLES.find(style => plain(STYLE_LABEL[style]) === plain(words[1]!) || style === plain(words[1]!)) : nextStyle(o.style)
     if (!wanted) return `Style inconnu : ${words[1]}. Styles : ${STYLES.map(style => STYLE_LABEL[style]).join(', ')}`
-    await setStyle($, wanted)
+    await setOptions($, { style: wanted })
     return `Style : ${STYLE_LABEL[wanted]}`
   }
   const value = state(words[words.length - 1])
   const name = plain(words.slice(0, value === undefined ? undefined : -1).join(' '))
-  const found = SWITCHES.find(([field, label]) => plain(label) === name || plain(field) === name)
+  const found = findSwitch(name)
   if (!found) return `Option inconnue : ${name || args.trim()}\n${HUD_HELP}`
-  const [field, label] = found
-  const next = value ?? !o[field]
-  await setSwitch($, field, next)
-  return `${label} : ${next ? 'affiché' : 'masqué'}`
+  const next = value ?? !o[found.key]
+  await setOptions($, { [found.key]: next })
+  return `${found.label} : ${next ? 'affiché' : 'masqué'}`
 }
 
 // ── Task list ─────────────────────────────────────────────────────────────────────────────────
@@ -1651,7 +1668,8 @@ export const register: Register = (on, rawOptions) => {
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
-    await restoreSwitches($)
+    await restoreHidden($)
+    await restoreOptions($)
     await restoreHistory($)
     void refreshUsage($)
     void pollAgents($)
@@ -1928,17 +1946,37 @@ export const register: Register = (on, rawOptions) => {
     const gear = (
       <Button key="gear" label="⚙" plain dimColor={!isOpen} onPress={() => update($, settingsOpenAtom, open => !open)} />
     )
+    // The ⚙ panel: one row per group, its title in a column of its own so a row that wraps stays
+    // to its right. On the desktop a Button stands taller than a line of text: the rows keep a
+    // gap so they do not overlap. An option that has no effect just now (5h and Semaine both
+    // hidden, for Barres) stays pressable but shows dim, with a ◌ in place of its mark.
     const settings = isOpen && (
-      <Box key="settings" flexDirection="row" gap={1} flexWrap="wrap">
-        {SWITCHES.map(([field, label]) => (
-          <Button
-            key={`toggle-${field}`}
-            label={`${o[field] ? '✓' : '·'} ${label}`}
-            dimColor={!o[field]}
-            onPress={() => setSwitch($, field, !o[field])}
-          />
+      <Box key="settings" flexDirection="column" rowGap={isTerminal ? 0 : 1}>
+        {GROUPS.filter(group => group !== 'Avancé').map(group => (
+          <Box key={`group-${group}`} flexDirection="row" columnGap={1} alignItems={isTerminal ? 'flex-start' : 'center'}>
+            <Box key="title" minWidth={10} flexShrink={0}>
+              <Text dimColor>{group}</Text>
+            </Box>
+            <Box key="options" flexDirection="row" gap={1} flexWrap="wrap" flexShrink={1}>
+              {OPTIONS.filter(option => option.group === group).map(option =>
+                isSwitch(option) ? (
+                  <Button
+                    key={`toggle-${option.key}`}
+                    label={`${idle(option, o) ? '◌' : o[option.key] ? '✓' : '·'} ${option.label}`}
+                    dimColor={!o[option.key] || idle(option, o)}
+                    onPress={() => setOptions($, { [option.key]: !o[option.key] })}
+                  />
+                ) : (
+                  <Button
+                    key="style"
+                    label={`${option.label} : ${STYLE_LABEL[o.style]}`}
+                    onPress={() => setOptions($, { style: nextStyle(o.style) })}
+                  />
+                ),
+              )}
+            </Box>
+          </Box>
         ))}
-        <Button key="style" label={`Style : ${STYLE_LABEL[o.style]}`} onPress={() => setStyle($, nextStyle(o.style))} />
       </Box>
     )
     // S opens the context window by category; with no context reading, it is a plain label.

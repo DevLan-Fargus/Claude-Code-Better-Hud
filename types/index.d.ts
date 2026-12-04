@@ -22,27 +22,11 @@ export type Glide = { tasks?: number; agents?: number }
 /** One reading of the 5-hour limit, for its curve: when, and how much was used. */
 export type Sample = { at: number; p: number }
 
-/** The ⚙ switches: they apply at once, and $.store keeps those /config does not hold. */
-export type Overrides = {
-  showSession?: boolean
-  showFiveHour?: boolean
-  showWeek?: boolean
-  showBars?: boolean
-  showPace?: boolean
-  showReset?: boolean
-  showProgress?: boolean
-  fullLabels?: boolean
-  showLoaded?: boolean
-  showTurn?: boolean
-  limitAlerts?: boolean
-  showModel?: boolean
-  showDaily?: boolean
-  showSpend?: boolean
-  showIssues?: boolean
-  showSparkline?: boolean
-  themeColors?: boolean
-  style?: Style
-}
+/**
+ * The ⚙ panel's and /hud's choices, by option key (`showWeek`, `style`…): they apply at once,
+ * and $.store keeps those /config does not hold. Each is checked against its option when read.
+ */
+export type Overrides = Record<string, boolean | string>
 
 /** The main loop's model and effort, as its last request named them. */
 export type ModelInfo = { model?: string; effort?: string }
