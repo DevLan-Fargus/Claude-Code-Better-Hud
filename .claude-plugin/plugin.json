@@ -1,6 +1,6 @@
 {
   "name": "better-hud",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Better HUD: band above the prompt with session cost, 5-hour and weekly limits (pace, reset time) and the progress of tasks and background work.",
   "author": {
     "name": "Fargus"
@@ -54,6 +54,12 @@
       "type": "boolean",
       "title": "Full labels",
       "description": "Show task and background labels in full, wrapping onto more lines; off cuts them short.",
+      "default": true
+    },
+    "showLoaded": {
+      "type": "boolean",
+      "title": "Skills and connectors in use",
+      "description": "For 15 seconds, show the skill, plugin agent or connector just used, or the tools just loaded.",
       "default": true
     },
     "sessionLabel": {

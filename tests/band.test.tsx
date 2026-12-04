@@ -337,3 +337,67 @@ test('the short version cuts labels', { options: { fullLabels: false } } as neve
   expect(await ui.find({ type: 'Text', text: new RegExp(LONG) })).toBeUndefined()
   await ui.unmount()
 })
+
+test('the Chargés line names what was used or loaded, then hides after 15 s', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  on('store.get', () => ({ value: undefined }) as never)
+  on('store.set', () => ({ value: undefined }) as never)
+  on('config.list', () => ({ value: [] }) as never)
+  on('fs.write', () => undefined as never)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  on('tool.call', ($, e) => {
+    const tool = (e as { tool: string }).tool
+    if (tool === 'ToolSearch') {
+      return {
+        result: {
+          matches: ['WebSearch', 'mcp__computer-use__screenshot', 'mcp__computer-use__left_click', 'mcp__ccd_view__show_pane'],
+          query: 'x',
+          total_deferred_tools: 9,
+        },
+        text: 'ok',
+      } as never
+    }
+    return { result: {}, text: 'ok' } as never
+  })
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+
+  await $.tool.call({ tool: 'Skill', skill: 'ecc:plan' } as never)
+  await $.tool.call({ tool: 'mcp__plugin_ecc_chrome-devtools__click', uid: '1' } as never)
+  await $.tool.call({ tool: 'mcp__ccd_turn__update_plan', advance: true } as never)
+  await $.tool.call({ tool: 'ToolSearch', query: 'select:WebSearch', max_results: 5 } as never)
+  await $.tool.call({ tool: 'Read', file_path: 'C:/x' } as never)
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ plugin: 'better-hud', surface, component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
+    expect(await ui.find({ type: 'Text', text: /^ ?plan$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /\(plugin ecc\)/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^chrome-devtools$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /· click/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^WebSearch$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^computer-use$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /2 outils/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /ccd_|update_plan|show_pane|^Read$/ })).toBeUndefined()
+    await ui.unmount()
+  }
+
+  await clock.advance(15_000)
+  const ui = await $.ui.mount({ plugin: 'better-hud', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
+  expect(await ui.find({ type: 'Text', text: /chrome-devtools|WebSearch/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the Chargés switch hides the line', { options: { showLoaded: false } } as never, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  on('fs.write', () => undefined as never)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  on('tool.call', () => ({ result: {}, text: 'ok' }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await $.tool.call({ tool: 'mcp__beeper__search', query: 'x' } as never)
+  await clock.advance(1_000)
+  const ui = await $.ui.mount({ plugin: 'better-hud', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
+  expect(await ui.find({ type: 'Text', text: /^beeper$/ })).toBeUndefined()
+  await ui.unmount()
+})

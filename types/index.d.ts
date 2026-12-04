@@ -17,6 +17,20 @@ export type Overrides = {
   showReset?: boolean
   showProgress?: boolean
   fullLabels?: boolean
+  showLoaded?: boolean
+}
+
+/**
+ * A skill, plugin agent or connector just used, or tools ToolSearch just loaded; shown for 15 s
+ * after `at`, the time of its last use.
+ */
+export type Recent = {
+  key: string
+  kind: 'skill' | 'agent' | 'connector' | 'tool'
+  name: string
+  detail?: string
+  plugin?: string
+  at: number
 }
 
 /** One item of the session's task list: TodoWrite, TaskCreate/TaskUpdate or the desktop app's plan. */
@@ -41,6 +55,7 @@ declare module 'claude-code' {
       overrides: Overrides
       tasks: TaskItem[]
       agents: AgentItem[]
+      recent: Recent[]
     }
   }
 }

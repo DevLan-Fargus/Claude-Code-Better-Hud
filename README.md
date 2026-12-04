@@ -12,6 +12,7 @@ Auteur : **Fargus**
 - **5h** et **Week** : la part utilisée de la limite sur 5 heures et de la limite hebdomadaire, avec une barre colorée (vert, jaune, orange puis rouge).
 - **Pace** : votre rythme de consommation. Il compare la part de la période déjà écoulée à la part du quota déjà utilisée. Positif (vert), vous avez de la marge ; négatif (jaune ou rouge), vous consommez plus vite que le temps ne passe.
 - **Reset** : le temps restant avant la réinitialisation de chaque limite (`45m`, `4h`, `2j`).
+- **⚡ Chargés** : pendant 15 secondes, une ligne tout en haut nomme le skill, l'agent de plugin ou le connecteur (MCP) qui vient de servir, ou les outils que Claude vient de charger, avec le plugin d'où ils viennent. Elle se cache seule 15 secondes après le dernier usage.
 - **Tâches** : l'avancement en % de la liste de tâches en cours (TodoWrite, TaskCreate/TaskUpdate, ou la liste de l'app de bureau), avec la tâche en cours.
 - **Arrière-plan** : l'avancement en % du travail lancé en fond (sous-agents, commandes Bash ou PowerShell en arrière-plan, moniteurs, workflows), avec le nombre de tâches en cours.
 
@@ -21,7 +22,7 @@ Le mod écrit aussi les limites lues dans `~/.claude/scripts/statusline/data/usa
 
 ## Réglages
 
-Cliquez sur **⚙** au bout du bandeau : une rangée de boutons permet d'afficher ou de masquer Session, 5h, Week, Barres, Pace, Reset et Tâches et de passer en texte entier ou court. Le choix s'applique tout de suite et reste enregistré d'une session à l'autre.
+Cliquez sur **⚙** au bout du bandeau : une rangée de boutons permet d'afficher ou de masquer Session, 5h, Week, Barres, Pace, Reset et Tâches, de passer en texte entier ou court, et d'afficher ou non la ligne Chargés. Le choix s'applique tout de suite et reste enregistré d'une session à l'autre.
 
 Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, sous `pluginConfigs` :
 
@@ -35,6 +36,7 @@ Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, so
 | `showReset` | booléen | `true` | Affiche le temps avant réinitialisation |
 | `showProgress` | booléen | `true` | Affiche les lignes Tâches et Arrière-plan |
 | `fullLabels` | booléen | `true` | Texte entier : la tâche en cours et tout le travail en arrière-plan, sur plusieurs lignes si besoin. Désactivé : version courte, coupée à 40 caractères |
+| `showLoaded` | booléen | `true` | Affiche pendant 15 s les skills, agents de plugin, connecteurs et outils chargés |
 | `sessionLabel` | texte | `S` | Libellé du bloc Session |
 | `fiveHourLabel` | texte | `5h` | Libellé du bloc 5 heures |
 | `weekLabel` | texte | `Week` | Libellé du bloc hebdomadaire |

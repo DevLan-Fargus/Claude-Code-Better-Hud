@@ -1,6 +1,7 @@
 /**
  * Better HUD: a band above the prompt.
  *
+ *   Chargés       for 15 s: a skill, plugin agent or connector just used, or tools just loaded
  *   Tâches        the session's task list, % done and the step under way
  *   Arrière-plan  subagents, background shells, monitors and workflows, % done and what still runs
  *   S · 5h · Week session cost and context, then the 5-hour and weekly limits with pace and reset
@@ -11,7 +12,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionUsage } from 'claude-code'
 
-import type { AgentItem, Limit, Overrides, TaskItem, Usage } from '../types'
+import type { AgentItem, Limit, Overrides, Recent, TaskItem, Usage } from '../types'
 
 // ── Options ───────────────────────────────────────────────────────────────────────────────────
 
@@ -26,6 +27,7 @@ type Options = {
   showReset: boolean
   showProgress: boolean
   fullLabels: boolean
+  showLoaded: boolean
   sessionLabel: string
   fiveHourLabel: string
   weekLabel: string
@@ -41,6 +43,7 @@ const DEFAULTS: Options = {
   showReset: true,
   showProgress: true,
   fullLabels: true,
+  showLoaded: true,
   sessionLabel: 'S',
   fiveHourLabel: '5h',
   weekLabel: 'Week',
@@ -57,6 +60,7 @@ const SWITCHES = [
   ['showReset', 'Reset'],
   ['showProgress', 'Tâches'],
   ['fullLabels', 'Texte entier'],
+  ['showLoaded', 'Chargés'],
 ] as const satisfies ReadonlyArray<readonly [keyof Overrides, string]>
 
 type Switch = (typeof SWITCHES)[number][0]
@@ -84,6 +88,7 @@ const settingsOpenAtom = atom({ plugin: 'better-hud', key: 'settingsOpen' } as c
 const overridesAtom = atom({ plugin: 'better-hud', key: 'overrides' } as const, {} as Overrides)
 const tasksAtom = atom({ plugin: 'better-hud', key: 'tasks' } as const, [] as TaskItem[])
 const agentsAtom = atom({ plugin: 'better-hud', key: 'agents' } as const, [] as AgentItem[])
+const recentAtom = atom({ plugin: 'better-hud', key: 'recent' } as const, [] as Recent[])
 
 const STORE_KEY = 'overrides'
 
@@ -485,6 +490,106 @@ async function clearFinished($: EngineInterface) {
   await update($, agentsAtom, items => (items.length > 0 && items.every(item => item.isDone) ? [] : items))
 }
 
+// ── Skills, plugins, connectors and tools in use ──────────────────────────────────────────────
+
+const RECENT_MS = 15_000
+
+const KIND_LABEL: Record<Recent['kind'], string> = {
+  skill: 'Skill',
+  agent: 'Agent',
+  connector: 'Connecteur',
+  tool: 'Outil chargé',
+}
+
+type Found = Omit<Recent, 'at'>
+
+/** Claude.ai connectors go by an id, not a name: the tool's own name says more. */
+const ANONYMOUS = /^[0-9a-f]{8}-[0-9a-f]{4}-/i
+
+/** `mcp__<server>__<tool>`; a plugin's server is `plugin_<plugin>_<server>`. The app's own are left out. */
+function mcpName(tool: string) {
+  const match = /^mcp__(.+?)__(.+)$/.exec(tool)
+  if (!match || match[1]!.startsWith('ccd_')) return undefined
+  const owned = /^plugin_([^_]+)_(.+)$/.exec(match[1]!)
+  const server = owned ? owned[2]! : match[1]!
+  return {
+    id: match[1]!,
+    server: ANONYMOUS.test(server) ? undefined : server,
+    plugin: owned?.[1],
+    tool: match[2]!,
+  }
+}
+
+/** `ecc:plan` → the skill `plan` of the plugin `ecc`. */
+function skillFound(name: string, plugin?: string): Found {
+  const colon = name.indexOf(':')
+  const owner = plugin || (colon > 0 ? name.slice(0, colon) : undefined)
+  const bare = owner && name.startsWith(`${owner}:`) ? name.slice(owner.length + 1) : name
+  return { key: `skill:${owner ?? ''}:${bare}`, kind: 'skill', name: bare, plugin: owner }
+}
+
+/** Tools ToolSearch loaded: one entry per connector when it loaded several of one. */
+function loadedFound(matches: readonly string[]): Found[] {
+  const groups = new Map<string, { names: string[]; mcp: ReturnType<typeof mcpName> }>()
+  for (const name of matches) {
+    const mcp = mcpName(name)
+    if (name.startsWith('mcp__') && !mcp) continue
+    const key = mcp ? `mcp:${mcp.id}` : name
+    const group = groups.get(key) ?? { names: [], mcp }
+    group.names.push(mcp ? mcp.tool : name)
+    groups.set(key, group)
+  }
+  return [...groups].map(([key, { names, mcp }]): Found => {
+    const server = mcp ? (mcp.server ?? 'connecteur') : undefined
+    if (names.length === 1) return { key: `tool:${key}`, kind: 'tool', name: names[0]!, detail: server, plugin: mcp?.plugin }
+    return { key: `tool:${key}`, kind: 'tool', name: server ?? key, detail: `${names.length} outils`, plugin: mcp?.plugin }
+  })
+}
+
+/** What a finished tool call says was used or loaded. */
+function usedBy(tool: string, input: Fields, output: Fields): Found[] {
+  if (tool === 'Skill' && typeof input.skill === 'string') return [skillFound(input.skill)]
+  if (tool === 'Agent' && typeof input.subagent_type === 'string' && input.subagent_type.includes(':')) {
+    const [plugin, ...rest] = input.subagent_type.split(':')
+    return [{ key: `agent:${input.subagent_type}`, kind: 'agent', name: rest.join(':'), plugin }]
+  }
+  if (tool === 'ToolSearch' && Array.isArray(output.matches)) {
+    return loadedFound(output.matches.filter((name): name is string => typeof name === 'string'))
+  }
+  const mcp = mcpName(tool)
+  if (!mcp) return []
+  return [
+    {
+      key: `connector:${mcp.id}`,
+      kind: 'connector',
+      name: mcp.server ?? mcp.tool,
+      detail: mcp.server ? mcp.tool : undefined,
+      plugin: mcp.plugin,
+    },
+  ]
+}
+
+/** Shows each item for RECENT_MS after its last use; a new use starts its time again. */
+async function noteUsed($: EngineInterface, found: readonly Found[]) {
+  if (found.length === 0) return
+  const now = await $.clock.now()
+  const keys = new Set(found.map(item => item.key))
+  await update($, recentAtom, items => [
+    ...items.filter(item => !keys.has(item.key) && now - item.at < RECENT_MS),
+    ...found.map(item => ({ ...item, at: now })),
+  ])
+  $.clock.after(RECENT_MS, () => void pruneRecent($))
+}
+
+async function pruneRecent($: EngineInterface) {
+  const now = await $.clock.now().catch(() => undefined)
+  if (now === undefined) return
+  await update($, recentAtom, items => {
+    const kept = items.filter(item => now - item.at < RECENT_MS)
+    return kept.length === items.length ? items : kept
+  })
+}
+
 // ── Layout ────────────────────────────────────────────────────────────────────────────────────
 
 /** A chip's fixed text and how many bars it holds; the bars share the rest of the row. */
@@ -610,7 +715,11 @@ export const register: Register = (on, rawOptions) => {
     void refreshUsage($)
     void pollAgents($)
     $.clock.every(configured.refreshSeconds * 1000, () => refreshUsage($))
-    $.clock.every(AGENT_POLL_MS, () => pollAgents($))
+    $.clock.every(AGENT_POLL_MS, () => {
+      void pollAgents($)
+      void pruneRecent($)
+    })
+    void pruneRecent($)
     return result
   })
 
@@ -636,9 +745,17 @@ export const register: Register = (on, rawOptions) => {
       } else if (tool === 'Agent') {
         void pollAgents($)
       }
+      await noteUsed($, usedBy(tool, input, output))
     } catch {
       // Tracking is best effort.
     }
+    return result
+  }).catch(($, e, next) => next(e))
+
+  // A skill also runs from the prompt (/name), with no Skill tool call.
+  on('skill.prompt', async ($, e, next) => {
+    const result = await next(e)
+    await noteUsed($, [skillFound(e.skill, e.pluginName)]).catch(() => undefined)
     return result
   }).catch(($, e, next) => next(e))
 
@@ -670,16 +787,18 @@ export const register: Register = (on, rawOptions) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const [usage, isOpen, overrides, tasks, agents] = await Promise.all([
+    const [usage, isOpen, overrides, tasks, agents, used] = await Promise.all([
       read($, usageAtom),
       read($, settingsOpenAtom),
       read($, overridesAtom),
       read($, tasksAtom),
       read($, agentsAtom),
+      read($, recentAtom),
     ])
     const o: Options = { ...configured, ...overrides }
     const progress = o.showProgress ? meters(tasks, agents, o.fullLabels) : []
-    if (usage === null && progress.length === 0) return next(e)
+    const recent = o.showLoaded ? used : []
+    if (usage === null && progress.length === 0 && recent.length === 0) return next(e)
 
     const isTerminal = e.surface === 'terminal'
     const columns = e.viewport?.columns ?? FALLBACK_COLUMNS
@@ -738,6 +857,23 @@ export const register: Register = (on, rawOptions) => {
       </Box>
     )
     const hasUsageRow = session !== undefined || chips.length > 0
+    // One line on top, words that wrap: the kind, the name, then the detail and the plugin.
+    const loaded = recent.length > 0 && (
+      <Text key="recent" wrap="wrap">
+        <Text color={COLOR.info}>⚡</Text>
+        {recent.map(item => (
+          <Text key={item.key}>
+            <Text dimColor>
+              {'  '}
+              {KIND_LABEL[item.kind]}{' '}
+            </Text>
+            <Text bold>{item.name}</Text>
+            {item.detail && <Text dimColor> · {item.detail}</Text>}
+            {item.plugin && <Text dimColor> (plugin {item.plugin})</Text>}
+          </Text>
+        ))}
+      </Text>
+    )
 
     if (isTerminal) {
       const term: Metrics = { unit: 1, chipGap: 3, partGap: 1, frame: 0, tail: 2, min: 3, max: 40 }
@@ -745,6 +881,7 @@ export const register: Register = (on, rawOptions) => {
       const meterBar = sharedBar({ ...term, max: 30 })
       return (
         <Box flexDirection="column">
+          {loaded}
           {progress.length > 0 && (
             <Box key="progress" flexDirection={o.fullLabels ? 'column' : 'row'} columnGap={3}>
               {progress.map(meter => (
@@ -799,6 +936,11 @@ export const register: Register = (on, rawOptions) => {
 
     return (
       <Box flexDirection="column" gap={1}>
+        {loaded && (
+          <Box key="recent" flexDirection="row" flexWrap="wrap" {...frame}>
+            {loaded}
+          </Box>
+        )}
         {progress.length > 0 && (
           <Box key="progress" flexDirection="row" gap={rowGap} flexWrap="wrap" alignItems="center">
             {progress.map(meter => (
