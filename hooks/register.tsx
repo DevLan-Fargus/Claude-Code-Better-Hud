@@ -717,9 +717,14 @@ export const register: Register = (on, rawOptions) => {
         bars: context && (o.showBars || !isTerminal) ? 1 : 0,
       })
     }
+    // Tâches and Arrière-plan share one label width and one bar length, so their bars start and
+    // end at the same place. Sized for the widest of the meters shown.
+    const titleWidth = Math.max(0, ...progress.map(meter => meter.title.length))
     const meterPiece = (meter: Meter): Piece[] => [
-      { text: `${meter.title} ${meter.percent}% ${meter.done}/${meter.total}`, parts: 4, bars: 1 },
+      { text: `${meter.title.padEnd(titleWidth)} ${meter.percent}% ${meter.done}/${meter.total}`, parts: 4, bars: 1 },
     ]
+    const sharedBar = (metrics: Metrics) =>
+      Math.min(...progress.map(meter => barLength(columns, meterPiece(meter), metrics)))
 
     const { Box, Text, Button } = $.ui.resolve(e)
     const gear = (
@@ -742,15 +747,15 @@ export const register: Register = (on, rawOptions) => {
     if (isTerminal) {
       const term: Metrics = { unit: 1, chipGap: 3, partGap: 1, frame: 0, tail: 2, min: 3, max: 40 }
       const size = barLength(columns, pieces, term)
-      const meterSize = (meter: Meter) => barLength(columns, meterPiece(meter), { ...term, max: 30 })
+      const meterBar = sharedBar({ ...term, max: 30 })
       return (
         <Box flexDirection="column">
           {progress.length > 0 && (
             <Box key="progress" flexDirection={o.fullLabels ? 'column' : 'row'} columnGap={3}>
               {progress.map(meter => (
                 <Text key={meter.key} wrap="wrap">
-                  <Text dimColor>{meter.title} </Text>
-                  <Text color={progressColor(meter.percent)}>{cells(meter.percent, meterSize(meter))} </Text>
+                  <Text dimColor>{meter.title.padEnd(titleWidth)} </Text>
+                  <Text color={progressColor(meter.percent)}>{cells(meter.percent, meterBar)} </Text>
                   <Text bold>{meter.percent}%</Text>
                   <Text dimColor> {meter.done}/{meter.total}</Text>
                   {meter.running > 0 && <Text color={COLOR.warn}> ⟳ {meter.running} en cours</Text>}
@@ -790,24 +795,20 @@ export const register: Register = (on, rawOptions) => {
 
     const { Svg } = $.ui.resolve(e)
     const isClear = o.transparentBackground
-    const frame = isClear ? {} : { borderStyle: 'round', borderDimColor: true, paddingX: 1 }
-    const desk: Metrics = {
-      unit: DESKTOP_CELL,
-      chipGap: isClear ? 2 : 1,
-      partGap: 1,
-      frame: isClear ? 0 : 4,
-      tail: 4,
-      min: 3,
-      max: 34,
-    }
+    // Transparent keeps the frame's border and padding, only unpainted: the rows keep the same
+    // height and spacing, and nothing behind the chips is covered.
+    const frame = isClear
+      ? { borderStyle: 'round', borderColor: 'transparent', backgroundColor: 'transparent', paddingX: 1 }
+      : { borderStyle: 'round', borderDimColor: true, paddingX: 1 }
+    const desk: Metrics = { unit: DESKTOP_CELL, chipGap: 1, partGap: 1, frame: 4, tail: 4, min: 3, max: 34 }
     const size = barLength(columns, pieces, desk)
     const chipBar = Math.max(24, size)
     const pill = Math.max(PILL_MIN, size)
-    const meterSize = (meter: Meter) => Math.max(48, barLength(columns, meterPiece(meter), { ...desk, max: 24 }))
-    const rowGap = isClear ? 2 : 1
+    const meterBar = Math.max(48, sharedBar({ ...desk, max: 24 }))
+    const rowGap = 1
 
     return (
-      <Box flexDirection="column" gap={1}>
+      <Box flexDirection="column" gap={1} {...(isClear ? { backgroundColor: 'transparent' } : {})}>
         {progress.length > 0 && (
           <Box key="progress" flexDirection="row" gap={rowGap} flexWrap="wrap" alignItems="center">
             {progress.map(meter => (
@@ -820,11 +821,13 @@ export const register: Register = (on, rawOptions) => {
                 columnGap={1}
                 {...frame}
               >
-                <Text dimColor>{meter.title}</Text>
+                <Box key="title" width={titleWidth + 1} flexShrink={0}>
+                  <Text dimColor>{meter.title}</Text>
+                </Box>
                 <Svg
-                  source={barImage(meter.percent, progressColor(meter.percent), meterSize(meter))}
+                  source={barImage(meter.percent, progressColor(meter.percent), meterBar)}
                   alt={`${meter.title} ${meter.percent}%`}
-                  width={meterSize(meter)}
+                  width={meterBar}
                   height={BAR_HEIGHT}
                 />
                 <Text bold>{meter.percent}%</Text>

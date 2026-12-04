@@ -33,7 +33,7 @@ Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, so
 | `showReset` | booléen | `true` | Affiche le temps avant réinitialisation |
 | `showProgress` | booléen | `true` | Affiche les lignes Tâches et Arrière-plan |
 | `fullLabels` | booléen | `true` | Texte entier : la tâche en cours et tout le travail en arrière-plan, sur plusieurs lignes si besoin. Désactivé : version courte, coupée à 40 caractères |
-| `transparentBackground` | booléen | `false` | Fond transparent : les blocs perdent leur cadre et leur fond (app de bureau, VS Code) |
+| `transparentBackground` | booléen | `false` | Fond transparent : le cadre et le fond des blocs ne sont plus peints, mais gardent leur place, donc l'espacement ne change pas (app de bureau, VS Code) |
 | `sessionLabel` | texte | `S` | Libellé du bloc Session |
 | `fiveHourLabel` | texte | `5h` | Libellé du bloc 5 heures |
 | `weekLabel` | texte | `Week` | Libellé du bloc hebdomadaire |

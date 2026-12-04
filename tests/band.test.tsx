@@ -269,6 +269,39 @@ test('the progress row follows the task list and the background agents', async (
   await ui.unmount()
 })
 
+test('the Tâches and Arrière-plan bars start and end at the same place', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  on('fs.write', () => undefined as never)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  on('agent.list', () => ({ value: [{ id: 'a1', description: 'Explore', type: 'Explore', status: 'running' }] }) as never)
+  on('tool.call', () => ({ result: {}, text: 'ok' }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await $.tool.call({
+    tool: 'mcp__ccd_turn__update_plan',
+    items: [{ content: 'Lire', status: 'completed' }, { content: 'Tester', status: 'in_progress' }],
+  } as never)
+  await clock.advance(6_000)
+
+  const prop = (node: Record<string, unknown>, name: string) =>
+    node[name] ?? (node.props as Record<string, unknown> | undefined)?.[name]
+  const desktop = await $.ui.mount({ plugin: 'better-hud', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
+  const svgs = (await desktop.findAll({ type: 'Svg' })) as Array<Record<string, unknown>>
+  const meterWidths = svgs.filter(svg => /^(Tâches|Arrière-plan) /.test(String(prop(svg, 'alt')))).map(svg => prop(svg, 'width'))
+  expect(meterWidths.length).toBe(2)
+  expect(meterWidths[0]).toBe(meterWidths[1])
+  const titles = (await desktop.findAll({ type: 'Box', key: 'title' })) as Array<Record<string, unknown>>
+  expect(titles.map(box => prop(box, 'width'))).toEqual(['Arrière-plan'.length + 1, 'Arrière-plan'.length + 1])
+  await desktop.unmount()
+
+  const terminal = await $.ui.mount({ plugin: 'better-hud', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
+  const bars = (await terminal.findAll({ type: 'Text', text: /^[█░]+ $/ })) as Array<Record<string, unknown>>
+  const lengths = bars.map(bar => String(prop(bar, 'text') ?? '').length)
+  expect(await terminal.find({ type: 'Text', text: /^Tâches {7}$/ })).toBeDefined()
+  expect(new Set(lengths.slice(0, 2)).size).toBe(1)
+  await terminal.unmount()
+})
+
 const LONG = 'Lire tout le code et noter erreurs et améliorations possibles'
 
 async function planBand(...[$, on]: Parameters<TestBody>) {
@@ -305,23 +338,30 @@ test('the short version cuts labels', { options: { fullLabels: false } } as neve
   await ui.unmount()
 })
 
-test('the transparent background drops the chip frames and the pill fill', async ($, on) => {
+test('the transparent background unpaints the frames and the pill, keeping their size', async ($, on) => {
   await planBand($, on)
   const ui = await $.ui.mount({ plugin: 'better-hud', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
   const look = async () => {
     const boxes = (await ui.findAll({ type: 'Box' })) as Array<Record<string, unknown>>
     const svgs = (await ui.findAll({ type: 'Svg' })) as Array<Record<string, unknown>>
     const prop = (node: Record<string, unknown>, name: string) => node[name] ?? (node.props as Record<string, unknown> | undefined)?.[name]
+    const framed = boxes.filter(box => prop(box, 'borderStyle') !== undefined)
     return {
-      framed: boxes.filter(box => prop(box, 'borderStyle') !== undefined).length,
+      framed: framed.length,
+      padded: framed.every(box => prop(box, 'paddingX') === 1),
+      painted: framed.filter(
+        box => prop(box, 'borderColor') !== 'transparent' || prop(box, 'backgroundColor') !== 'transparent',
+      ).length,
       filledPill: svgs.some(svg => String(prop(svg, 'source')).includes('#3a3f47')),
     }
   }
   const before = await look()
   expect(before.framed).toBeGreaterThan(0)
+  expect(before.painted).toBe(before.framed)
   expect(before.filledPill).toBe(true)
   await ui.press({ key: 'gear' })
   await ui.press({ key: 'toggle-transparentBackground' })
-  expect(await look()).toEqual({ framed: 0, filledPill: false })
+  // Same frames, same padding: the rows keep their height. Only the paint goes.
+  expect(await look()).toEqual({ framed: before.framed, padded: true, painted: 0, filledPill: false })
   await ui.unmount()
 })
