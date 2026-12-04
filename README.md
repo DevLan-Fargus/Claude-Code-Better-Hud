@@ -4,6 +4,8 @@ Un bandeau au-dessus de la zone de saisie de Claude Code, pour savoir d'un coup 
 
 Auteur : **Fargus**
 
+![Le bandeau Better HUD dans l'app de bureau, avec la rangée de réglages ⚙ ouverte](docs/bandeau.png)
+
 ## Ce qu'il affiche
 
 - **Session** : le coût de la session en dollars et le remplissage de la fenêtre de contexte (par exemple `78k/200k`).
@@ -33,7 +35,7 @@ Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, so
 | `showReset` | booléen | `true` | Affiche le temps avant réinitialisation |
 | `showProgress` | booléen | `true` | Affiche les lignes Tâches et Arrière-plan |
 | `fullLabels` | booléen | `true` | Texte entier : la tâche en cours et tout le travail en arrière-plan, sur plusieurs lignes si besoin. Désactivé : version courte, coupée à 40 caractères |
-| `transparentBackground` | booléen | `false` | Fond transparent : le cadre et le fond des blocs ne sont plus peints, mais gardent leur place, donc l'espacement ne change pas (app de bureau, VS Code) |
+| `transparentBackground` | booléen | `false` | Fond transparent : les blocs perdent leur cadre, l'espacement entre les lignes reste le même (app de bureau, VS Code). Le grand panneau gris autour du bandeau est dessiné par l'app et ne change pas |
 | `sessionLabel` | texte | `S` | Libellé du bloc Session |
 | `fiveHourLabel` | texte | `5h` | Libellé du bloc 5 heures |
 | `weekLabel` | texte | `Week` | Libellé du bloc hebdomadaire |

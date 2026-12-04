@@ -795,11 +795,9 @@ export const register: Register = (on, rawOptions) => {
 
     const { Svg } = $.ui.resolve(e)
     const isClear = o.transparentBackground
-    // Transparent keeps the frame's border and padding, only unpainted: the rows keep the same
-    // height and spacing, and nothing behind the chips is covered.
-    const frame = isClear
-      ? { borderStyle: 'round', borderColor: 'transparent', backgroundColor: 'transparent', paddingX: 1 }
-      : { borderStyle: 'round', borderDimColor: true, paddingX: 1 }
+    // Transparent drops the frame (the desktop paints an unknown border color white) and puts
+    // padding where the border was, so the rows keep the same height and spacing.
+    const frame = isClear ? { paddingX: 2, paddingY: 1 } : { borderStyle: 'round', borderDimColor: true, paddingX: 1 }
     const desk: Metrics = { unit: DESKTOP_CELL, chipGap: 1, partGap: 1, frame: 4, tail: 4, min: 3, max: 34 }
     const size = barLength(columns, pieces, desk)
     const chipBar = Math.max(24, size)
@@ -808,7 +806,7 @@ export const register: Register = (on, rawOptions) => {
     const rowGap = 1
 
     return (
-      <Box flexDirection="column" gap={1} {...(isClear ? { backgroundColor: 'transparent' } : {})}>
+      <Box flexDirection="column" gap={1}>
         {progress.length > 0 && (
           <Box key="progress" flexDirection="row" gap={rowGap} flexWrap="wrap" alignItems="center">
             {progress.map(meter => (

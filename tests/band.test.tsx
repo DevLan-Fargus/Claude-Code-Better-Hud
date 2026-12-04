@@ -338,30 +338,26 @@ test('the short version cuts labels', { options: { fullLabels: false } } as neve
   await ui.unmount()
 })
 
-test('the transparent background unpaints the frames and the pill, keeping their size', async ($, on) => {
+test('the transparent background drops the frames and the pill fill, keeping the spacing', async ($, on) => {
   await planBand($, on)
   const ui = await $.ui.mount({ plugin: 'better-hud', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
   const look = async () => {
     const boxes = (await ui.findAll({ type: 'Box' })) as Array<Record<string, unknown>>
     const svgs = (await ui.findAll({ type: 'Svg' })) as Array<Record<string, unknown>>
     const prop = (node: Record<string, unknown>, name: string) => node[name] ?? (node.props as Record<string, unknown> | undefined)?.[name]
-    const framed = boxes.filter(box => prop(box, 'borderStyle') !== undefined)
     return {
-      framed: framed.length,
-      padded: framed.every(box => prop(box, 'paddingX') === 1),
-      painted: framed.filter(
-        box => prop(box, 'borderColor') !== 'transparent' || prop(box, 'backgroundColor') !== 'transparent',
-      ).length,
+      framed: boxes.filter(box => prop(box, 'borderStyle') !== undefined).length,
+      // A frameless chip: padding where the border was, so its row keeps its height.
+      padded: boxes.filter(box => prop(box, 'paddingY') === 1 && prop(box, 'paddingX') === 2).length,
       filledPill: svgs.some(svg => String(prop(svg, 'source')).includes('#3a3f47')),
     }
   }
   const before = await look()
   expect(before.framed).toBeGreaterThan(0)
-  expect(before.painted).toBe(before.framed)
+  expect(before.padded).toBe(0)
   expect(before.filledPill).toBe(true)
   await ui.press({ key: 'gear' })
   await ui.press({ key: 'toggle-transparentBackground' })
-  // Same frames, same padding: the rows keep their height. Only the paint goes.
-  expect(await look()).toEqual({ framed: before.framed, padded: true, painted: 0, filledPill: false })
+  expect(await look()).toEqual({ framed: 0, padded: before.framed, filledPill: false })
   await ui.unmount()
 })
