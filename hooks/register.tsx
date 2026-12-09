@@ -35,6 +35,7 @@ import type {
   TurnInfo,
   Usage,
   Waiting,
+  Notice,
 } from '../types'
 
 // ── Options ───────────────────────────────────────────────────────────────────────────────────
@@ -46,7 +47,7 @@ const STYLES = ['standard', 'minimal', 'neon'] as Style[]
 const STYLE_LABEL: Record<Style, string> = { standard: 'Standard', minimal: 'Minimal', neon: 'Néon' }
 
 /** The ⚙ panel's rows, in order; Avancé is left to /config. */
-const GROUPS = ['Limites', 'Session', 'Activité', 'Apparence', 'Avancé'] as const
+const GROUPS = ['Limites', 'Détails', 'Session', 'Activité', 'Apparence', 'Avancé'] as const
 type Group = (typeof GROUPS)[number]
 
 /**
@@ -57,25 +58,27 @@ type Group = (typeof GROUPS)[number]
 export const OPTIONS = [
   { key: 'showFiveHour', label: '5h', group: 'Limites', value: true },
   { key: 'showWeek', label: 'Semaine', group: 'Limites', value: true, aliases: ['week'] },
-  { key: 'showBars', label: 'Barres', group: 'Limites', value: true, needs: ['showFiveHour', 'showWeek'] },
-  { key: 'showPace', label: 'Rythme', group: 'Limites', value: true, needs: ['showFiveHour', 'showWeek'], aliases: ['pace'] },
-  { key: 'showReset', label: 'Remise à zéro', group: 'Limites', value: true, needs: ['showFiveHour', 'showWeek'], aliases: ['reset'] },
-  { key: 'showSparkline', label: 'Courbe', group: 'Limites', value: true, needs: ['showFiveHour'] },
   { key: 'showSpend', label: 'Plafond', group: 'Limites', value: true },
   { key: 'limitAlerts', label: 'Alertes', group: 'Limites', value: true },
-  { key: 'showSession', label: 'Coût', group: 'Session', value: true, aliases: ['session'] },
-  { key: 'showDaily', label: 'Jour', group: 'Session', value: true, needs: ['showSession'] },
-  { key: 'showModel', label: 'Modèle', group: 'Session', value: true },
-  { key: 'showTurn', label: 'Chrono', group: 'Session', value: true },
+  { key: 'showBars', label: 'Barres', group: 'Détails', value: true, needs: ['showFiveHour', 'showWeek'] },
+  { key: 'showPace', label: 'Rythme', group: 'Détails', value: false, needs: ['showFiveHour', 'showWeek'], aliases: ['pace'] },
+  { key: 'showReset', label: 'Remise à zéro', group: 'Détails', value: true, needs: ['showFiveHour', 'showWeek'], aliases: ['reset'] },
+  { key: 'showSparkline', label: 'Courbe', group: 'Détails', value: false, needs: ['showFiveHour'] },
+  { key: 'showForecast', label: 'Prévision', group: 'Détails', value: true, needs: ['showFiveHour', 'showWeek'] },
+  { key: 'showSession', label: 'Coût', group: 'Session', value: false, aliases: ['session'] },
+  { key: 'showDaily', label: 'Jour', group: 'Session', value: false, needs: ['showSession'] },
+  { key: 'showModel', label: 'Modèle', group: 'Session', value: false },
+  { key: 'showTurn', label: 'Chrono', group: 'Session', value: false },
   { key: 'showProgress', label: 'Tâches', group: 'Activité', value: true },
   { key: 'fullLabels', label: 'Texte entier', group: 'Activité', value: true, needs: ['showProgress'] },
   { key: 'showLoaded', label: 'Chargés', group: 'Activité', value: true },
   { key: 'showIssues', label: 'Erreurs', group: 'Activité', value: true },
+  { key: 'jobAlerts', label: 'Fin des travaux', group: 'Activité', value: true, needs: ['showProgress'] },
   { key: 'style', label: 'Style', group: 'Apparence', value: 'standard' },
-  { key: 'themeColors', label: 'Couleurs du thème', group: 'Apparence', value: false },
+  { key: 'themeColors', label: 'Couleurs du thème', group: 'Apparence', value: true },
   { key: 'sessionLabel', label: 'Libellé du coût', group: 'Avancé', value: 'S' },
   { key: 'fiveHourLabel', label: 'Libellé 5h', group: 'Avancé', value: '5h' },
-  { key: 'weekLabel', label: 'Libellé semaine', group: 'Avancé', value: 'Week' },
+  { key: 'weekLabel', label: 'Libellé semaine', group: 'Avancé', value: 'Semaine' },
   { key: 'refreshSeconds', label: 'Actualisation (secondes)', group: 'Avancé', value: 30 },
 ] as const satisfies ReadonlyArray<{
   key: string
@@ -139,6 +142,9 @@ const hiddenAtom = atom({ plugin: 'better-hud', key: 'hidden' } as const, false)
 const configAtom = atom({ plugin: 'better-hud', key: 'config' } as const, {} as ConfigValues)
 const glideAtom = atom({ plugin: 'better-hud', key: 'glide' } as const, {} as Glide)
 const historyAtom = atom({ plugin: 'better-hud', key: 'history' } as const, [] as Sample[])
+const tickAtom = atom({ plugin: 'better-hud', key: 'tick' } as const, 0)
+const noticesAtom = atom({ plugin: 'better-hud', key: 'notices' } as const, [] as Notice[])
+const limitOpenAtom = atom({ plugin: 'better-hud', key: 'limitOpen' } as const, null as string | null)
 
 const STORE_KEY = 'overrides'
 const HIDDEN_KEY = 'hidden'
@@ -263,7 +269,28 @@ const ratio = (done: number, total: number) => (total > 0 ? Math.round((done * 1
 
 const money = (usd: number) => `$${usd.toFixed(usd < 10 ? 2 : 1)}`
 
-const signed = (pace: number) => `${pace < 0 ? '' : '+'}${pace.toFixed(1)}%`
+/** The pace in whole points: +53%, -4%. */
+const signed = (pace: number) => {
+  const points = Math.round(pace)
+  return `${points < 0 ? '' : '+'}${points === 0 ? 0 : points}%`
+}
+
+/** A span in minutes: 45m, 1h40, then 2j past a day. */
+function minutesText(ms: number) {
+  const minutes = Math.max(0, Math.floor(ms / 60_000))
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h${two(minutes % 60)}` : `${Math.floor(hours / 24)}j`
+}
+
+const DAY_NAMES = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.']
+
+/** A clock time: 18:40 today, mar. 14:00 another day. */
+function clockText(at: number, now: number) {
+  const date = new Date(at)
+  const time = `${two(date.getHours())}:${two(date.getMinutes())}`
+  return dayOf(at) === dayOf(now) ? time : `${DAY_NAMES[date.getDay()]} ${time}`
+}
 
 /** The single largest unit: 45m, 13h, 6j. */
 function untilReset(ms: number) {
@@ -328,7 +355,21 @@ function readLimit(usage: SessionUsage, kind: string, now: number): Limit | unde
   const window = WINDOWS[kind]
   if (window === undefined) return { percent: found.percentUsed, resetsInMs }
   const elapsed = (100 * (window - resetsInMs)) / window
-  return { percent: found.percentUsed, pace: elapsed - found.percentUsed, resetsInMs }
+  return { percent: found.percentUsed, pace: elapsed - found.percentUsed, resetsInMs, resetsAt: now + resetsInMs, ...forecast(found.percentUsed, window - resetsInMs, resetsInMs, window) }
+}
+
+const FORECAST_FROM = 0.05 // of the window: too early before, one request would swing it
+
+/**
+ * At the pace kept since the window began: the share used when it starts over, and, when it
+ * reaches 100 % before then, how long until it does.
+ */
+function forecast(percent: number, goneMs: number, leftMs: number, window: number): Pick<Limit, 'projected' | 'forecastMs'> {
+  if (goneMs < window * FORECAST_FROM || percent <= 0) return {}
+  const perMs = percent / goneMs
+  const projected = percent + perMs * leftMs
+  const toFull = Math.max(0, (100 - percent) / perMs)
+  return toFull < leftMs ? { projected, forecastMs: toFull } : { projected }
 }
 
 function readContext(usage: SessionUsage): Usage['context'] {
@@ -439,6 +480,11 @@ async function currentOptions($: EngineInterface): Promise<Options> {
 }
 
 const ALERT_AT = [80, 90]
+const FORECAST_ALERT = 25 // %: a forecast below says little yet
+
+const forecastAlert = (label: string, limit: Limit) =>
+  `${label} : au rythme actuel, 100 % dans ${minutesText(limit.forecastMs ?? 0)}` +
+  (limit.resetsInMs !== undefined ? `, avant la remise à zéro (dans ${untilReset(limit.resetsInMs)})` : '')
 
 /** What changed between two readings that is worth a toast: a threshold passed, or a reset. */
 function limitAlerts(before: Usage | null, after: Usage, o: Options): string[] {
@@ -452,6 +498,8 @@ function limitAlerts(before: Usage | null, after: Usage, o: Options): string[] {
       alerts.push(`${label} : ${Math.round(now.percent)} % utilisé${reset}`)
     } else if (was.percent >= 50 && now.percent <= was.percent - 30) {
       alerts.push(`${label} : limite remise à zéro`)
+    } else if (o.showForecast && was.forecastMs === undefined && now.forecastMs !== undefined && now.percent >= FORECAST_ALERT && now.percent < 100) {
+      alerts.push(forecastAlert(label, now))
     }
   }
   check(o.fiveHourLabel, before.session, after.session)
@@ -463,7 +511,7 @@ function limitAlerts(before: Usage | null, after: Usage, o: Options): string[] {
 async function alertLimits($: EngineInterface, before: Usage | null, after: Usage) {
   const o = await currentOptions($)
   if (!o.limitAlerts) return
-  for (const text of limitAlerts(before, after, o)) $.ui.toast(`Better HUD · ${text}`, { timeoutMs: 8000 })
+  for (const text of limitAlerts(before, after, o)) await notice($, text, toneOf(text))
 }
 
 let reading: Promise<void> | undefined
@@ -697,6 +745,12 @@ async function restoreHidden($: EngineInterface) {
   if ((await $.store.get(HIDDEN_KEY).catch(() => undefined)) === true) await update($, hiddenAtom, () => true)
 }
 
+/**
+ * The time left before a limit starts over, marked so it does not read as time gone. The terminal
+ * draws it tight (↻1h), its cells going to the bars.
+ */
+const resetText = (ms: number, tight = false) => `↻${tight ? '' : ' '}${untilReset(ms)}`
+
 /** Accents and case aside: `modele` finds Modèle. */
 const plain = (text: string) =>
   text
@@ -903,12 +957,14 @@ const sameItems = (a: AgentItem[], b: AgentItem[]) =>
 async function pollAgents($: EngineInterface) {
   const listed = await $.agent.list().catch(() => undefined)
   if (!listed) return
+  const now = await $.clock.now()
   await update($, agentsAtom, items => {
     const byId = new Map(items.map(item => [item.id, item]))
     const present = new Set(listed.map(agent => agent.id))
     for (const agent of listed) {
       const label = oneLine(agent.description || agent.name || agent.type)
-      byId.set(agent.id, { id: agent.id, label, isDone: ENDED.has(agent.status), kind: 'agent' })
+      const since = byId.get(agent.id)?.since ?? now
+      byId.set(agent.id, { id: agent.id, label, isDone: ENDED.has(agent.status), kind: 'agent', since })
     }
     for (const [id, item] of byId) {
       if (isAgent(item) && !item.isDone && !present.has(id)) byId.set(id, { ...item, isDone: true })
@@ -957,7 +1013,8 @@ async function stopItem($: EngineInterface, item: AgentItem) {
 }
 
 async function jobStarted($: EngineInterface, id: string, label: string, owner?: string) {
-  const item: AgentItem = { id, label: oneLine(label), isDone: false, kind: 'job', ...(owner ? { owner } : {}) }
+  const since = await $.clock.now()
+  const item: AgentItem = { id, label: oneLine(label), isDone: false, kind: 'job', since, ...(owner ? { owner } : {}) }
   await update($, agentsAtom, items => [...items.filter(other => other.id !== id), item])
 }
 
@@ -974,8 +1031,9 @@ const shellLabel = (tool: string, input: Fields) =>
  * while it runs, as the background panel of the desktop app lists it. Returns its id.
  */
 async function runStarted($: EngineInterface, tool: string, input: Fields, owner?: string) {
-  const id = `run-${++runCount}-${await $.clock.now()}`
-  const item: AgentItem = { id, label: oneLine(shellLabel(tool, input)), isDone: false, kind: 'run', ...(owner ? { owner } : {}) }
+  const since = await $.clock.now()
+  const id = `run-${++runCount}-${since}`
+  const item: AgentItem = { id, label: oneLine(shellLabel(tool, input)), isDone: false, kind: 'run', since, ...(owner ? { owner } : {}) }
   await update($, agentsAtom, items => [...items, item])
   await syncGlide($).catch(() => undefined)
   return id
@@ -1039,6 +1097,7 @@ type InFlight = { id: string; type: string; description: string; command?: strin
 async function settleJobs($: EngineInterface, inFlight: readonly InFlight[], owner?: string) {
   const jobs = owner === undefined ? inFlight.filter(task => task.type !== 'subagent') : []
   const live = new Set(inFlight.map(task => task.id))
+  const now = await $.clock.now()
   await update($, agentsAtom, items => {
     const known = new Set(items.map(item => item.id))
     let changed = false
@@ -1056,10 +1115,53 @@ async function settleJobs($: EngineInterface, inFlight: readonly InFlight[], own
           label: oneLine(task.description || task.name || task.command || task.type),
           isDone: false,
           kind: 'job',
+          since: now,
         }),
       )
     return changed || added.length > 0 ? [...settled, ...added] : items
   })
+}
+
+// ── Times and the end of long work ──
+
+const LONG_WORK_MS = 60_000
+const TICK_MS = 1_000
+const seenDone = new Set<string>()
+let primed = false
+
+const jobAlert = (label: string, ms: number) => `Terminé : ${shorten(label)} (${minutesText(ms)})`
+
+/**
+ * Every 5 s: the minute the band shows each running item's time at, and a toast for work of a
+ * minute or more that has just ended. The first round only notes what had ended already, so a
+ * reload raises no toast for it.
+ */
+/** Each second, only while some item runs: the second the band shows running times at. */
+async function tickWork($: EngineInterface, given?: readonly AgentItem[], at?: number) {
+  const items = given ?? (await $.state.get({ plugin: 'better-hud', key: 'agents' } as const)).value ?? []
+  if (!items.some(item => !item.isDone)) return
+  const now = at ?? (await $.clock.now())
+  const step = Math.floor(now / TICK_MS) * TICK_MS
+  await update($, tickAtom, tick => (tick === step ? tick : step))
+}
+
+async function watchWork($: EngineInterface) {
+  const [{ value: items = [] }, now] = await Promise.all([
+    $.state.get({ plugin: 'better-hud', key: 'agents' } as const),
+    $.clock.now(),
+  ])
+  await tickWork($, items, now)
+  const ended = items.filter(item => item.isDone && !seenDone.has(item.id))
+  for (const item of ended) seenDone.add(item.id)
+  if (!primed) {
+    primed = true
+    return
+  }
+  const long = ended.filter(item => item.since !== undefined && now - item.since >= LONG_WORK_MS)
+  if (long.length === 0) return
+  const o = await currentOptions($)
+  if (!o.jobAlerts || !o.showProgress) return
+  for (const item of long) await notice($, jobAlert(item.label, now - item.since!), 'done')
 }
 
 const tasksDone = (tasks: TaskItem[]) => tasks.length > 0 && tasks.every(task => task.status === 'completed')
@@ -1537,17 +1639,31 @@ const SPARK_HEIGHT = 14
 const SPARK_CELLS = 8
 const SPARK_CHARS = '▁▂▃▄▅▆▇█'
 
-/** The last 5 hours of the 5-hour limit, as a line from 0 to 100 %. */
-function sparkImage(samples: readonly Sample[], color: string, now: number) {
-  const x = (at: number) => (SPARK_WIDTH * (1 - (now - at) / HISTORY_SPAN)).toFixed(1)
-  const y = (p: number) => (SPARK_HEIGHT - 1 - ((SPARK_HEIGHT - 2) * Math.min(100, Math.max(0, p))) / 100).toFixed(1)
+/**
+ * The last 5 hours of the 5-hour limit, as a line from 0 to 100 %. Its color goes from green at
+ * the bottom to the bar's at the top, as the bar's goes from green to its own along its length.
+ */
+function sparkImage(samples: readonly Sample[], color: string, now: number, width = SPARK_WIDTH, height = SPARK_HEIGHT) {
+  const x = (at: number) => (width * (1 - (now - at) / HISTORY_SPAN)).toFixed(1)
+  const y = (p: number) => (height - 1.5 - ((height - 3) * Math.min(100, Math.max(0, p))) / 100).toFixed(1)
   const points = samples.map(sample => `${x(sample.at)},${y(sample.p)}`).join(' ')
+  const id = `hud-spark-${color.slice(1)}-${width}`
+  const isGradient = color !== C.ok
+  const defs = isGradient
+    ? `<defs><linearGradient id="${id}" x1="0" x2="0" y1="${height}" y2="0" gradientUnits="userSpaceOnUse">` +
+      `<stop offset="0" stop-color="${C.ok}"/><stop offset="1" stop-color="${color}"/></linearGradient></defs>`
+    : ''
+  const stroke = height > SPARK_HEIGHT ? 2.5 : 2
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${SPARK_WIDTH}" height="${SPARK_HEIGHT}" viewBox="0 0 ${SPARK_WIDTH} ${SPARK_HEIGHT}">` +
-    `<line x1="0" y1="${SPARK_HEIGHT - 0.5}" x2="${SPARK_WIDTH}" y2="${SPARK_HEIGHT - 0.5}" stroke="${C.track}" stroke-opacity="0.4"/>` +
-    `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+    defs +
+    `<line x1="0" y1="${height - 0.5}" x2="${width}" y2="${height - 0.5}" stroke="${C.track}" stroke-opacity="0.4"/>` +
+    `<polyline points="${points}" fill="none" stroke="${isGradient ? `url(#${id})` : color}" stroke-width="${stroke}" stroke-linejoin="round" stroke-linecap="round"/></svg>`
   )
 }
+
+const DETAIL_SPARK_WIDTH = 240
+const DETAIL_SPARK_HEIGHT = 40
 
 /** The same curve in the terminal: one block per 37 minutes or so, its height the highest reading. */
 function sparkCells(samples: readonly Sample[], now: number) {
@@ -1660,6 +1776,157 @@ function meters(tasks: TaskItem[], agents: AgentItem[], fullLabels: boolean): Me
 
 type Chip = { key: string; label: string; color: string } & Limit
 
+/**
+ * A limit's detail, under the band while its label is pressed: what is used, the time gone, when
+ * it starts over, and where the pace kept since the window began leads.
+ */
+function limitDetail(chip: Chip): { text: string; warn?: boolean }[] {
+  const parts: { text: string; warn?: boolean }[] = [{ text: `${Math.round(chip.percent)} % utilisé` }]
+  if (chip.pace !== undefined) parts.push({ text: `temps écoulé ${Math.round(chip.percent + chip.pace)} %` })
+  if (chip.resetsAt !== undefined && chip.resetsInMs !== undefined) {
+    parts.push({ text: `remise à zéro ${clockText(chip.resetsAt, chip.resetsAt - chip.resetsInMs)}, dans ${minutesText(chip.resetsInMs)}` })
+  }
+  if (chip.forecastMs !== undefined) {
+    parts.push({ text: `au rythme actuel, 100 % dans ${minutesText(chip.forecastMs)}, avant la remise à zéro`, warn: true })
+  } else if (chip.projected !== undefined) {
+    parts.push({ text: `au rythme actuel, ${Math.round(chip.projected)} % à la remise à zéro : ça tient` })
+  }
+  return parts
+}
+
+async function toggleLimit($: EngineInterface, key: string) {
+  await update($, limitOpenAtom, open => (open === key ? null : key))
+}
+
+// ── Notifications of the band's own ──
+// The app's toasts carry the mod's name and no motion: the band draws its own, above its rows,
+// stacked oldest first. Each slides in, stays 20 s, then fades out.
+
+const NOTICE_MS = 20_000
+const NOTICE_FADE_MS = 600
+const NOTICE_MAX = 4
+let noticeCount = 0
+
+const toneOf = (text: string): Notice['tone'] =>
+  /au rythme actuel/.test(text) ? 'forecast' : /remise à zéro$/.test(text) ? 'info' : 'alert'
+
+async function notice($: EngineInterface, text: string, tone: Notice['tone'] = 'info') {
+  const id = `notice-${++noticeCount}-${await $.clock.now()}`
+  await update($, noticesAtom, list => [...list, { id, text, tone }].slice(-NOTICE_MAX))
+  $.clock.after(NOTICE_MS, () => void dismissNotice($, id))
+}
+
+const dismissNotice = ($: EngineInterface, id: string) =>
+  update($, noticesAtom, list => (list.some(item => item.id === id) ? list.filter(item => item.id !== id) : list))
+
+const NOTICE_ICON: Record<Notice['tone'], string> = { alert: '⚠', forecast: '↗', done: '✓', info: 'ℹ' }
+const noticeColor = (tone: Notice['tone']) =>
+  tone === 'alert' ? C.high : tone === 'forecast' ? C.warn : tone === 'done' ? C.ok : C.info
+
+/** Words cut into lines of at most `max` characters. */
+function wrapWords(text: string, max: number) {
+  const lines: string[] = []
+  let line = ''
+  for (const word of text.split(/\s+/)) {
+    if (line && line.length + 1 + word.length > max) {
+      lines.push(line)
+      line = word
+    } else line = line ? `${line} ${word}` : word
+  }
+  if (line) lines.push(line)
+  return lines
+}
+
+const xml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+const NOTICE_WIDTH = 600
+const NOTICE_CHARS = 84 // letters on a line at 13 px in 600 px, the icon's room taken off
+const NOTICE_LINE = 18
+const NOTICE_SLIDE = 6 // px the card rises by as it comes
+
+const noticeHeight = (item: Notice) => 22 + wrapWords(item.text, NOTICE_CHARS).length * NOTICE_LINE
+
+/**
+ * A notification card: a dark rounded box, a bar and icon of its tone, its text on as many lines
+ * as it needs. Its CSS slides it up and in, then fades it out as its 20 s end.
+ */
+function noticeImage(item: Notice) {
+  const lines = wrapWords(item.text, NOTICE_CHARS)
+  const height = noticeHeight(item)
+  const color = noticeColor(item.tone)
+  const fadeAt = (NOTICE_MS - NOTICE_FADE_MS) / 1000
+  const text = lines
+    .map((line, i) => `<text x="40" y="${27 + i * NOTICE_LINE}">${xml(line)}</text>`)
+    .join('')
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${NOTICE_WIDTH}" height="${height + NOTICE_SLIDE}" viewBox="0 0 ${NOTICE_WIDTH} ${height + NOTICE_SLIDE}">` +
+    `<style>` +
+    `.card{transform-box:fill-box;animation:hud-in .45s cubic-bezier(.2,.8,.2,1) both,hud-out ${NOTICE_FADE_MS / 1000}s ease-in ${fadeAt}s forwards}` +
+    `@keyframes hud-in{from{opacity:0;transform:translateY(${NOTICE_SLIDE}px) scale(.97)}to{opacity:1;transform:none}}` +
+    `@keyframes hud-out{from{opacity:1}to{opacity:0;transform:translateY(-4px)}}` +
+    `text{font:13px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#ececec}` +
+    `.icon{font-size:14px;font-weight:600;fill:${color}}` +
+    `</style>` +
+    `<g class="card">` +
+    `<rect x="0.5" y="0.5" width="${NOTICE_WIDTH - 1}" height="${height - 1}" rx="10" fill="#262626" fill-opacity="0.97" stroke="#ffffff" stroke-opacity="0.12"/>` +
+    `<rect x="0.5" y="10" width="3" height="${height - 20}" rx="1.5" fill="${color}"/>` +
+    `<text class="icon" x="16" y="27">${NOTICE_ICON[item.tone]}</text>` +
+    text +
+    `</g></svg>`
+  )
+}
+
+/** The band's notifications: cards on the desktop, one line each on the terminal. */
+function noticeTree(ui: ReturnType<EngineInterface['ui']['resolve']>, notices: readonly Notice[], isTerminal: boolean) {
+  const { Box, Text } = ui
+  const Svg = 'Svg' in ui ? ui.Svg : undefined
+  if (notices.length === 0) return undefined
+  if (isTerminal || !Svg) {
+    return (
+      <Box key="notices" flexDirection="column">
+        {notices.map(item => (
+          <Box key={item.id} flexDirection="row" gap={1}>
+            <Text color={ink(noticeColor(item.tone))} bold>
+              {NOTICE_ICON[item.tone]}
+            </Text>
+            <Text key={`text-${item.id}`} wrap="wrap">
+              {item.text}
+            </Text>
+          </Box>
+        ))}
+      </Box>
+    )
+  }
+  return (
+    <Box key="notices" flexDirection="column" alignItems="flex-start">
+      {notices.map(item => (
+        <Svg
+          key={item.id}
+          source={noticeImage(item)}
+          alt={item.text}
+          width={NOTICE_WIDTH}
+          height={noticeHeight(item) + NOTICE_SLIDE}
+          isInteractive
+        />
+      ))}
+    </Box>
+  )
+}
+
+/** The ⚙ panel's last button: one notification of each kind, a few seconds apart. */
+function testNotifications($: EngineInterface, o: Options) {
+  const samples: [string, Notice['tone']][] = [
+    [`${o.fiveHourLabel} : 82 % utilisé, remise à zéro dans 1h`, 'alert'],
+    [forecastAlert(o.weekLabel, { percent: 48, forecastMs: 2 * 24 * HOUR, resetsInMs: 3 * 24 * HOUR }), 'forecast'],
+    [jobAlert('Lancer les tests', 12 * 60_000), 'done'],
+  ]
+  samples.forEach(([text, tone], i) => {
+    const show = () => void notice($, `(test) ${text}`, tone)
+    if (i === 0) show()
+    else $.clock.after(i * 2500, show)
+  })
+}
+
 // ── Register ──────────────────────────────────────────────────────────────────────────────────
 
 export const register: Register = (on, rawOptions) => {
@@ -1668,6 +1935,7 @@ export const register: Register = (on, rawOptions) => {
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
+    await update($, noticesAtom, list => (list.length === 0 ? list : []))
     await restoreHidden($)
     await restoreOptions($)
     await restoreHistory($)
@@ -1678,7 +1946,12 @@ export const register: Register = (on, rawOptions) => {
       .then(model => noteModel($, model, lastModel.effort))
       .catch(() => undefined)
     scheduleUsage($, configured.refreshSeconds)
-    $.clock.every(AGENT_POLL_MS, () => pollIfNeeded($))
+    $.clock.every(AGENT_POLL_MS, async () => {
+      await pollIfNeeded($)
+      await watchWork($).catch(() => undefined)
+    })
+    $.clock.every(TICK_MS, () => void tickWork($).catch(() => undefined))
+    void watchWork($).catch(() => undefined)
     void pruneRecent($)
     await $.command
       .register({ name: 'hud', description: 'Better HUD : masque ou affiche le bandeau, ou une de ses options', argumentHint: '[on|off|list|<option> on|off]', immediate: true })
@@ -1818,12 +2091,13 @@ export const register: Register = (on, rawOptions) => {
     const result = await next(e)
     refreshSoon($)
     void pollIfNeeded($)
+    void watchWork($).catch(() => undefined)
     return result
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const [usage, isOpen, overrides, tasks, agents, used, leaving, turn, model, waiting, contextOpen, detail, hidden, config, glideState, history] =
+    const [usage, isOpen, overrides, tasks, agents, used, leaving, turn, model, waiting, contextOpen, detail, hidden, config, glideState, history, tick, limitOpen] =
       await Promise.all([
         read($, usageAtom),
         read($, settingsOpenAtom),
@@ -1841,8 +2115,15 @@ export const register: Register = (on, rawOptions) => {
         read($, configAtom),
         read($, glideAtom),
         read($, historyAtom),
+        read($, tickAtom),
+        read($, limitOpenAtom),
       ])
-    if (hidden) return next(e)
+    const isTerminal = e.surface === 'terminal'
+    const notices = await read($, noticesAtom)
+    const noticeBox = noticeTree($.ui.resolve(e), notices, isTerminal)
+    // With the band off or empty, its notifications still show, alone.
+    const alone = () => noticeBox ?? next(e)
+    if (hidden) return alone()
     const o = mergeOptions(config, overrides)
     C = o.style === 'neon' ? NEON : STANDARD
     useTheme = o.themeColors
@@ -1858,9 +2139,8 @@ export const register: Register = (on, rawOptions) => {
     const timer = o.showTurn ? turnText(turn) : undefined
     const modelLine = o.showModel ? modelText(model) : undefined
     const ask = o.showIssues ? waiting : null
-    if (usage === null && progress.length === 0 && recent.length === 0 && !timer && !modelLine && !ask) return next(e)
+    if (usage === null && progress.length === 0 && recent.length === 0 && !timer && !modelLine && !ask) return alone()
 
-    const isTerminal = e.surface === 'terminal'
     // The band's own column: less than the terminal beside a docked pane.
     const columns = e.props.bodyColumns || e.viewport?.columns || FALLBACK_COLUMNS
     const chips: Chip[] = []
@@ -1888,12 +2168,21 @@ export const register: Register = (on, rawOptions) => {
     // The curve ends at its last reading, on the right.
     const now = curve ? Math.max(...curve.map(sample => sample.at)) : 0
 
+    // At the pace kept so far, a limit that reaches 100 % before it starts over: ⚠ and the time left.
+    const forecastShown = (chip: Chip) => o.showForecast && chip.forecastMs !== undefined && chip.percent < 100
+    const forecastText = (chip: Chip) => `⚠ ${minutesText(chip.forecastMs ?? 0)}`
+    // A limit's label opens its detail: ▸ closed, ▾ open (on the desktop; the terminal keeps it short).
+    const chipTitle = (chip: Chip) => (isTerminal ? chip.label : `${chip.label} ${limitOpen === chip.key ? '▾' : '▸'}`)
+    const chipLabel = (chip: Chip, dim: boolean) => (
+      <Button key={`limit-${chip.key}`} label={chipTitle(chip)} plain dimColor={dim} onPress={() => toggleLimit($, chip.key)} />
+    )
     // Each chip's words besides its bar, so the bars share what is left of the row.
     const words = (chip: Chip) => [
-      chip.label,
+      chipTitle(chip),
       `${Math.round(chip.percent)}%`,
       ...(o.showPace && chip.pace !== undefined ? [signed(chip.pace)] : []),
-      ...(o.showReset && chip.resetsInMs !== undefined ? [untilReset(chip.resetsInMs)] : []),
+      ...(o.showReset && chip.resetsInMs !== undefined ? [resetText(chip.resetsInMs, isTerminal)] : []),
+      ...(forecastShown(chip) ? [forecastText(chip)] : []),
       ...(curve && chip.key === 'five-hour' ? [' '.repeat(isTerminal ? SPARK_CELLS : Math.ceil(SPARK_WIDTH / DESKTOP_CELL))] : []),
     ]
     const pieces: Piece[] = chips.map(chip => ({
@@ -1946,37 +2235,70 @@ export const register: Register = (on, rawOptions) => {
     const gear = (
       <Button key="gear" label="⚙" plain dimColor={!isOpen} onPress={() => update($, settingsOpenAtom, open => !open)} />
     )
-    // The ⚙ panel: one row per group, its title in a column of its own so a row that wraps stays
-    // to its right. On the desktop a Button stands taller than a line of text: the rows keep a
-    // gap so they do not overlap. An option that has no effect just now (5h and Semaine both
-    // hidden, for Barres) stays pressable but shows dim, with a ◌ in place of its mark.
+    // The ⚙ panel: a grid, one row per group of at most five options, its title in a column of
+    // its own and each option in a column as wide as that column's longest, so the rows line up.
+    // A desktop column unit is wider than a letter, and a button pads its label: a column there is
+    // 0.82 unit per letter and 2.5 for the padding, so five columns fit a common window. The last
+    // row, Général, holds the panel's actions: Par défaut and Tester les notifications.
+    // The Style button, a choice and not a switch, ends in ▾. On the terminal ✓ and · mark on and off; on the desktop an option on is a filled button,
+    // one off a dim one. An option with no effect just now (5h and Semaine both hidden, for
+    // Barres) shows dim with a ◌, and stays pressable. The desktop's Buttons stand taller than a
+    // line: its rows keep a gap so they do not overlap.
+    const panelGroups = GROUPS.filter(group => group !== 'Avancé').map(group => ({
+      group,
+      options: OPTIONS.filter(option => option.group === group),
+    }))
+    const optionText = (option: Option) =>
+      isSwitch(option) ? option.label : `${option.label} : ${STYLE_LABEL[o.style]} ▾`
+    const optionLabel = (option: Option) => {
+      const text = optionText(option)
+      if (!isSwitch(option)) return text
+      if (idle(option, o)) return `◌ ${text}`
+      return isTerminal ? `${o[option.key] ? '✓' : '·'} ${text}` : text
+    }
+    const longest = (column: number) =>
+      Math.max(...panelGroups.map(({ options }) => (options[column] ? optionText(options[column]!).length : 0)))
+    const cellWidth = (column: number) => (isTerminal ? longest(column) + 6 : Math.ceil(longest(column) * 0.82 + 2.5))
+    const groupTitle = (title: string) => (
+      <Box key="title" minWidth={10} flexShrink={0}>
+        <Text bold>{title}</Text>
+      </Box>
+    )
     const settings = isOpen && (
       <Box key="settings" flexDirection="column" rowGap={isTerminal ? 0 : 1}>
-        {GROUPS.filter(group => group !== 'Avancé').map(group => (
-          <Box key={`group-${group}`} flexDirection="row" columnGap={1} alignItems={isTerminal ? 'flex-start' : 'center'}>
-            <Box key="title" minWidth={10} flexShrink={0}>
-              <Text dimColor>{group}</Text>
-            </Box>
+        {panelGroups.map(({ group, options }) => (
+          <Box key={`group-${group}`} flexDirection="row" columnGap={1} alignItems="center">
+            {groupTitle(group)}
             <Box key="options" flexDirection="row" gap={1} flexWrap="wrap" flexShrink={1}>
-              {OPTIONS.filter(option => option.group === group).map(option =>
-                isSwitch(option) ? (
-                  <Button
-                    key={`toggle-${option.key}`}
-                    label={`${idle(option, o) ? '◌' : o[option.key] ? '✓' : '·'} ${option.label}`}
-                    dimColor={!o[option.key] || idle(option, o)}
-                    onPress={() => setOptions($, { [option.key]: !o[option.key] })}
-                  />
-                ) : (
-                  <Button
-                    key="style"
-                    label={`${option.label} : ${STYLE_LABEL[o.style]}`}
-                    onPress={() => setOptions($, { style: nextStyle(o.style) })}
-                  />
-                ),
-              )}
+              {options.map((option, column) => (
+                <Box key={`cell-${option.key}`} minWidth={cellWidth(column)} flexDirection="column" alignItems="stretch">
+                  {isSwitch(option) ? (
+                    <Button
+                      key={`toggle-${option.key}`}
+                      label={optionLabel(option)}
+                      variant={!isTerminal && o[option.key] && !idle(option, o) ? 'primary' : undefined}
+                      dimColor={!o[option.key] || idle(option, o)}
+                      onPress={() => setOptions($, { [option.key]: !o[option.key] })}
+                    />
+                  ) : (
+                    <Button key="style" label={optionLabel(option)} onPress={() => setOptions($, { style: nextStyle(o.style) })} />
+                  )}
+                </Box>
+              ))}
             </Box>
           </Box>
         ))}
+        <Box key="group-Général" flexDirection="row" columnGap={1} alignItems="center">
+          {groupTitle('Général')}
+          <Box key="options" flexDirection="row" gap={1} flexWrap="wrap" flexShrink={1}>
+            <Box key="cell-reset" minWidth={cellWidth(0)} flexDirection="column" alignItems="stretch">
+              <Button key="reset-options" label="Par défaut" onPress={() => resetOptions($)} />
+            </Box>
+            <Box key="cell-test" flexDirection="column" alignItems="stretch">
+              <Button key="test-notifications" label="Tester les notifications" onPress={() => testNotifications($, o)} />
+            </Box>
+          </Box>
+        </Box>
       </Box>
     )
     // S opens the context window by category; with no context reading, it is a plain label.
@@ -2083,6 +2405,26 @@ export const register: Register = (on, rawOptions) => {
         </Text>
       ) : undefined
 
+    // A limit's detail, under the band while its label is pressed: the figures, then where the
+    // pace leads; for the 5-hour limit, its curve drawn large on the desktop.
+    const openChip = chips.find(chip => chip.key === limitOpen)
+    const fullCurve = history.length >= 2 ? history : undefined
+    const curveEnd = fullCurve ? Math.max(...fullCurve.map(sample => sample.at)) : 0
+    const limitParts = openChip
+      ? limitDetail(openChip).map((part, i) => (
+          <Text key={`part-${i}`} bold={part.warn} color={part.warn ? ink(C.high) : undefined} dimColor={!part.warn && i > 0}>
+            {i > 0 ? ' · ' : ' '}
+            {part.text}
+          </Text>
+        ))
+      : undefined
+    const limitLine = openChip && (
+      <Text key="limit-detail" wrap="wrap">
+        <Text dimColor>{openChip.label}</Text>
+        {limitParts}
+      </Text>
+    )
+
     /** The running items of Arrière-plan: a press on a subagent opens it, ■ stops any of them. */
     const itemControls = (meter: Meter & { fade: number }) =>
       (meter.items ?? []).flatMap(item => [
@@ -2092,8 +2434,15 @@ export const register: Register = (on, rawOptions) => {
         ...itemParts(item, meter.fade),
       ])
 
-    /** An item's name, a press opening a subagent, then its ■; a foreground run has neither. */
+    /** How long a running item has run, once a minute has gone. */
+    const ranFor = (item: AgentItem) => {
+      if (item.isDone || item.since === undefined || tick - item.since < TICK_MS) return undefined
+      const ms = tick - item.since
+      return ms < 60_000 ? `${Math.floor(ms / 1000)}s` : minutesText(ms)
+    }
+    /** An item's name, a press opening a subagent, its time, then its ■; a foreground run has no ■. */
     function itemParts(item: AgentItem, fade: number) {
+      const time = ranFor(item)
       return [
         isAgent(item) ? (
           <Button key={`open-${item.id}`} label={item.label} plain dimColor onPress={() => openItem($, item)} />
@@ -2108,6 +2457,15 @@ export const register: Register = (on, rawOptions) => {
               <Text key={`gap-${item.id}`}> </Text>,
               <Button key={`stop-${item.id}`} label="■" plain dimColor onPress={() => stopItem($, item)} />,
             ]),
+        // How long it has run, right of its ■.
+        ...(time
+          ? [
+              <Text key={`time-${item.id}`} dimColor color={tone(fade, 'subtle')}>
+                {' '}
+                {time}
+              </Text>,
+            ]
+          : []),
       ]
     }
 
@@ -2168,16 +2526,18 @@ export const register: Register = (on, rawOptions) => {
       const limitZone = chips.map(chip => {
         const alert = alertColor(chip.percent)
         return (
-          <Text key={chip.key}>
-            <Text color={ink(alert)} dimColor={!alert} bold={alert !== undefined}>
-              {chip.label}{' '}
-            </Text>
+          <Box key={chip.key} flexDirection="row">
+            {chipLabel(chip, !alert)}
+            <Text>
+            {' '}
             {o.showBars && <Text color={ink(chip.color)}>{cells(chip.percent, size, elapsed(chip))} </Text>}
-            <Text bold>{Math.round(chip.percent)}%</Text>
+            <Text bold color={ink(alert)}>{Math.round(chip.percent)}%</Text>
             {o.showPace && chip.pace !== undefined && <Text color={ink(paceColor(chip.pace))}> {signed(chip.pace)}</Text>}
-            {o.showReset && chip.resetsInMs !== undefined && <Text dimColor> {untilReset(chip.resetsInMs)}</Text>}
+            {o.showReset && chip.resetsInMs !== undefined && <Text dimColor> {resetText(chip.resetsInMs, true)}</Text>}
             {curve && chip.key === 'five-hour' && <Text color={ink(chip.color)}> {sparkCells(curve, now)}</Text>}
-          </Text>
+            {forecastShown(chip) && <Text bold color={ink(C.high)}> {forecastText(chip)}</Text>}
+            </Text>
+          </Box>
         )
       })
       const turnZone = [
@@ -2203,6 +2563,7 @@ export const register: Register = (on, rawOptions) => {
       ]
       return (
         <Box flexDirection="column">
+          {noticeBox}
           {askLine}
           {loadedLine}
           {progress.length > 0 && (
@@ -2244,6 +2605,14 @@ export const register: Register = (on, rawOptions) => {
             {gear}
           </Box>
           {detailLine}
+          {limitLine}
+          {openChip?.key === 'five-hour' && fullCurve && (
+            <Text key="limit-curve" color={ink(openChip.color)}>
+              {'   '}
+              {sparkCells(fullCurve, curveEnd)}
+              <Text dimColor> les 5 dernières heures</Text>
+            </Text>
+          )}
           {settings}
         </Box>
       )
@@ -2288,9 +2657,7 @@ export const register: Register = (on, rawOptions) => {
           const alert = alertColor(chip.percent)
           return (
             <Box key={chip.key} flexDirection="row" alignItems="center" gap={1} {...framed(alert)}>
-              <Text color={isMinimal ? ink(alert) : undefined} dimColor={!(isMinimal && alert)}>
-                {chip.label}
-              </Text>
+              {chipLabel(chip, !(isMinimal && alert))}
               {o.showBars && (
                 <Svg
                   source={barImage(chip.percent, chip.color, chipBar, { gradient, marker: elapsed(chip) })}
@@ -2299,13 +2666,13 @@ export const register: Register = (on, rawOptions) => {
                   height={BAR_HEIGHT}
                 />
               )}
-              <Text bold>{Math.round(chip.percent)}%</Text>
+              <Text bold color={ink(alert)}>{Math.round(chip.percent)}%</Text>
               {o.showPace && chip.pace !== undefined && (
                 <Text bold color={ink(paceColor(chip.pace))}>
                   {signed(chip.pace)}
                 </Text>
               )}
-              {o.showReset && chip.resetsInMs !== undefined && <Text dimColor>{untilReset(chip.resetsInMs)}</Text>}
+              {o.showReset && chip.resetsInMs !== undefined && <Text dimColor>{resetText(chip.resetsInMs)}</Text>}
               {curve && chip.key === 'five-hour' && (
                 <Svg
                   source={sparkImage(curve, chip.color, now)}
@@ -2313,6 +2680,11 @@ export const register: Register = (on, rawOptions) => {
                   width={SPARK_WIDTH}
                   height={SPARK_HEIGHT}
                 />
+              )}
+              {forecastShown(chip) && (
+                <Text bold color={ink(C.high)}>
+                  {forecastText(chip)}
+                </Text>
               )}
             </Box>
           )
@@ -2342,6 +2714,7 @@ export const register: Register = (on, rawOptions) => {
 
     return (
       <Box flexDirection="column" gap={1}>
+        {noticeBox}
         {askLine && (
           <Box key="waiting" flexDirection="row" flexWrap="wrap" {...framed(askFade === 0 ? C.warn : undefined)}>
             {askLine}
@@ -2413,6 +2786,22 @@ export const register: Register = (on, rawOptions) => {
         {detailLine && (
           <Box key="detail" flexDirection="row" flexWrap="wrap" {...frame}>
             {detailLine}
+          </Box>
+        )}
+        {limitLine && (
+          <Box key="limit-detail" flexDirection="column" gap={1} {...framed(openChip.forecastMs !== undefined ? C.high : undefined)}>
+            {limitLine}
+            {openChip.key === 'five-hour' && fullCurve && (
+              <Box key="limit-curve" flexDirection="row" alignItems="flex-end" gap={1}>
+                <Svg
+                  source={sparkImage(fullCurve, openChip.color, curveEnd, DETAIL_SPARK_WIDTH, DETAIL_SPARK_HEIGHT)}
+                  alt={`${openChip.label} sur les 5 dernières heures`}
+                  width={DETAIL_SPARK_WIDTH}
+                  height={DETAIL_SPARK_HEIGHT}
+                />
+                <Text dimColor>les 5 dernières heures</Text>
+              </Box>
+            )}
           </Box>
         )}
         {settings}

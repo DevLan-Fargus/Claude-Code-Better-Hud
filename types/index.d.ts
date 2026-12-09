@@ -1,4 +1,14 @@
-export type Limit = { percent: number; pace?: number; resetsInMs?: number }
+export type Limit = {
+  percent: number
+  pace?: number
+  resetsInMs?: number
+  /** When it starts over, as a clock time (ms since the epoch). */
+  resetsAt?: number
+  /** At the pace kept since the window began: the share used when it starts over. */
+  projected?: number
+  /** At that pace, the time left before it reaches 100 %, when that comes before the reset. */
+  forecastMs?: number
+}
 
 export type Usage = {
   cost: number
@@ -91,6 +101,16 @@ export type AgentItem = {
   kind?: 'agent' | 'job' | 'run'
   /** The subagent whose call started a job or a run; absent on the main loop. */
   owner?: string
+  /** When the band first saw it run (ms since the epoch). */
+  since?: number
+}
+
+/** A notification the band draws itself, above its rows. */
+export type Notice = {
+  id: string
+  text: string
+  /** alert: a limit passed 80 or 90 %; forecast: 100 % before the reset; done: work ended; info: anything else. */
+  tone: 'alert' | 'forecast' | 'done' | 'info'
 }
 
 declare module 'claude-code' {
@@ -112,6 +132,12 @@ declare module 'claude-code' {
       config: ConfigValues
       glide: Glide
       history: Sample[]
+      /** The second the band last ticked at, for the time each running item has taken. */
+      tick: number
+      /** The limit whose detail shows under the band: `five-hour`, `week`, or none. */
+      limitOpen: string | null
+      /** The band's own notifications, oldest first: each leaves 20 s after it came. */
+      notices: Notice[]
     }
   }
 }

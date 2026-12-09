@@ -1,7 +1,32 @@
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, mock, test as base } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
+// These tests were written when every detail showed: they run with those options unless they
+// name their own. The defaults of today have a test of their own, at the end.
+const BEFORE = { showPace: true, showSparkline: true, showSession: true, showDaily: true, showModel: true, showTurn: true, themeColors: false }
+const test = ((name: string, first: unknown, body?: unknown) =>
+  body === undefined
+    ? base(name, { options: BEFORE } as never, first as never)
+    : base(name, { ...(first as object), options: { ...BEFORE, ...((first as { options?: object }).options ?? {}) } } as never, body as never)) as unknown as typeof base
+
 const NOW = Date.parse('2026-10-05T01:00:00Z')
+
+/** Every notification the band has drawn since, by text, in order: each leaves 20 s after it came. */
+function noticeLog($: Parameters<TestBody>[0]) {
+  // Each text, as many times as it showed at once: a notification is the line after its icon.
+  const seen = new Map<string, number>()
+  return async () => {
+    const ui = await $.ui.mount({ plugin: 'better-hud', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: true, maxRows: 10 } } as never)
+    const texts = (await ui.findAll({ type: 'Text' })).map(found => String((found as { text?: string }).text))
+    await ui.unmount()
+    const now = new Map<string, number>()
+    texts.forEach((text, i) => {
+      if (/^[⚠↗✓ℹ]$/.test(text) && texts[i + 1] !== undefined) now.set(texts[i + 1]!, (now.get(texts[i + 1]!) ?? 0) + 1)
+    })
+    for (const [text, count] of now) seen.set(text, Math.max(count, seen.get(text) ?? 0))
+    return [...seen].flatMap(([text, count]) => Array<string>(count).fill(text))
+  }
+}
 
 test('the band draws Session and Week on terminal and desktop', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
@@ -27,13 +52,14 @@ test('the band draws Session and Week on terminal and desktop', async ($, on) =>
       props: { hasSurvey: false, isWorking: false, maxRows: 10 },
     } as never)
     expect((await ui.find({ type: 'Button', key: 'context' }))?.props.label).toBe('S ▸')
-    expect(await ui.find({ type: 'Text', text: /Week/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^5h/ })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'limit-week' })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'limit-five-hour' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /\$1\.23/ })).toBeDefined()
     if (surface === 'terminal') expect(await ui.find({ type: 'Text', text: /78k\/200k/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^7%$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^ ?2h$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /\+3\.\d%/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^ ?↻ ?2h$/ })).toBeDefined()
+    // The pace in whole points: +3.5 shows as +4%.
+    expect(await ui.find({ type: 'Text', text: /^ ?\+4%$/ })).toBeDefined()
     await ui.unmount()
   }
 })
@@ -66,8 +92,8 @@ test('the settings hide chips and the ⚙ row writes the option', { options: { s
     component: 'AbovePrompt',
     props: { hasSurvey: false, isWorking: false, maxRows: 10 },
   } as never)
-  expect(await ui.find({ type: 'Text', text: /^5H$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^Week$/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'limit-five-hour' }))?.props.label).toMatch(/^5H/)
+  expect(await ui.find({ type: 'Button', key: 'limit-week' })).toBeUndefined()
   await ui.press({ key: 'gear' })
   await ui.press({ key: 'toggle-showWeek' })
   expect(writes).toEqual([expect.objectContaining({ key: 'better-hud.showWeek', value: true })])
@@ -154,8 +180,11 @@ test('the bars grow when a chip is hidden and fit the row', async ($, on) => {
     return ((bars[0] as { text?: string } | undefined)?.text ?? '').trim().length
   }
   const rowLength = async () => {
-    const chips = await ui.findAll({ type: 'Text', text: /^(S|5h|Week) / })
-    return chips.reduce((sum, chip) => sum + ((chip as { text?: string }).text ?? '').length, 0) + chips.length * 3 + 2
+    // Each zone: its label (a button) then its words.
+    const labels = (await ui.findAll({ type: 'Button' })).filter(found => /^(context|limit-)/.test(String((found as { key?: string }).key)))
+    const words = await ui.findAll({ type: 'Text', text: /^ [█░│]/ })
+    const length = (found: unknown) => String((found as { text?: string; props?: { label?: string } }).text ?? (found as { props?: { label?: string } }).props?.label ?? '').length
+    return [...labels, ...words].reduce((sum, found) => sum + length(found), 0) + labels.length * 3 + 2
   }
   const withThree = await barLength()
   expect(await rowLength()).toBeLessThan(COLUMNS + 1)
@@ -189,10 +218,10 @@ test('the ⚙ toggles work with no /config row, and persist in the store', async
     component: 'AbovePrompt',
     props: { hasSurvey: false, isWorking: false, maxRows: 10 },
   } as never)
-  expect(await ui.find({ type: 'Text', text: /^Week$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'limit-week' })).toBeDefined()
   await ui.press({ key: 'gear' })
   await ui.press({ key: 'toggle-showWeek' })
-  expect(await ui.find({ type: 'Text', text: /^Week$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'limit-week' })).toBeUndefined()
   const switches = stored.filter(write => (write as { key: string }).key === 'overrides')
   expect(switches).toEqual([expect.objectContaining({ key: 'overrides', value: { showWeek: false } })])
   await ui.unmount()
@@ -540,6 +569,7 @@ const mountBand = ($: Parameters<TestBody>[0], surface: 'terminal' | 'desktop' =
 test('a limit whose window has reset shows 0 % with no pace, and the reset is announced', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const toasts: string[] = []
+  const seen = noticeLog($)
   on('ui.toast', ($, e) => {
     toasts.push(String((e as { text?: string }).text ?? JSON.stringify(e)))
     return { value: undefined } as never
@@ -562,12 +592,13 @@ test('a limit whose window has reset shows 0 % with no pace, and the reset is an
   expect(await ui.find({ type: 'Text', text: /^0%$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^ ?[+-]\d/ })).toBeUndefined()
   await ui.unmount()
-  expect(toasts.some(text => /5h : limite remise à zéro/.test(text))).toBe(true)
+  expect((await seen()).some(text => /5h : limite remise à zéro/.test(text))).toBe(true)
 })
 
 test('a toast warns when a limit passes 80 %, once', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const toasts: string[] = []
+  const seen = noticeLog($)
   on('ui.toast', ($, e) => {
     toasts.push(String((e as { text?: string }).text ?? JSON.stringify(e)))
     return { value: undefined } as never
@@ -584,7 +615,7 @@ test('a toast warns when a limit passes 80 %, once', async ($, on) => {
   percent = 83
   await measure()
   await measure()
-  expect(toasts.filter(text => /Week : 83 % utilisé, remise à zéro dans 6j/.test(text)).length).toBe(1)
+  expect((await seen()).filter(text => /Semaine : 83 % utilisé, remise à zéro dans 6j/.test(text)).length).toBe(1)
 })
 
 test('the ⏱ chip counts the running turn, then shows the last one', async ($, on) => {
@@ -690,7 +721,7 @@ test('a gateway spend limit shows as Plafond, with no pace', async ($, on) => {
   await clock.advance(1_000)
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await mountOn($, surface)
-    expect(await ui.find({ type: 'Text', text: /^Plafond ?$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'limit-spend' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^42%$/ })).toBeDefined()
     await ui.unmount()
   }
@@ -812,7 +843,7 @@ test('/hud hides the band, shows it again, and flips an option', async ($, on) =
   const { text: off } = await $.command.run({ command: 'hud', args: 'off' } as never)
   expect(off).toMatch(/masqué/)
   let ui = await mountOn($, 'terminal')
-  expect(await ui.find({ type: 'Text', text: /Week/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'limit-week' })).toBeUndefined()
   await ui.unmount()
 
   await $.command.run({ command: 'hud', args: '' } as never)
@@ -820,7 +851,7 @@ test('/hud hides the band, shows it again, and flips an option', async ($, on) =
   expect(week).toBe('Semaine : masqué')
   ui = await mountOn($, 'terminal')
   expect(await ui.find({ type: 'Text', text: /\$1\.23/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^Week ?$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'limit-week' })).toBeUndefined()
   await ui.unmount()
   const { text: list } = await $.command.run({ command: 'hud', args: 'list' } as never)
   expect(list).toMatch(/· Semaine/)
@@ -842,7 +873,7 @@ test('the ⚙ panel groups its options; one with no effect shows ◌', async ($,
     expect(await ui.find({ type: 'Text', text: /^Avancé/ })).toBeUndefined()
     // The desktop's Buttons stand taller than a line: its rows keep a gap so they do not overlap.
     expect((await ui.find({ type: 'Box', key: 'settings' }))?.props.rowGap).toBe(surface === 'desktop' ? 1 : 0)
-    expect((await ui.find({ type: 'Button', key: 'toggle-showBars' }))?.props.label).toBe('✓ Barres')
+    expect((await ui.find({ type: 'Button', key: 'toggle-showBars' }))?.props.label).toBe(surface === 'terminal' ? '✓ Barres' : 'Barres')
     await ui.unmount()
   }
   await $.command.run({ command: 'hud', args: '5h off' } as never)
@@ -851,8 +882,12 @@ test('the ⚙ panel groups its options; one with no effect shows ◌', async ($,
   const bars = await ui.find({ type: 'Button', key: 'toggle-showBars' })
   expect(bars?.props.label).toBe('◌ Barres')
   expect(bars?.props.dimColor).toBe(true)
+  // On the desktop an option on is a filled button, one off or with no effect a plain one.
+  expect((await ui.find({ type: 'Button', key: 'toggle-showSpend' }))?.props.variant).toBe('primary')
+  expect((await ui.find({ type: 'Button', key: 'toggle-showFiveHour' }))?.props.variant).toBeUndefined()
+  expect(bars?.props.variant).toBeUndefined()
   await ui.unmount()
-  expect((await $.command.run({ command: 'hud', args: 'list' } as never)).text).toMatch(/^Limites : · 5h · · Semaine · ✓ Barres \(sans effet\)/)
+  expect((await $.command.run({ command: 'hud', args: 'list' } as never)).text).toMatch(/^Limites : · 5h · · Semaine · ✓ Plafond · ✓ Alertes\nDétails : ✓ Barres \(sans effet\)/)
 })
 
 test('/hud knows the older names, and /hud défaut puts every option back', async ($, on) => {
@@ -865,10 +900,10 @@ test('/hud knows the older names, and /hud défaut puts every option back', asyn
   expect(list).toMatch(/Style : Néon/)
   list = (await $.command.run({ command: 'hud', args: 'défaut' } as never)).text
   expect(list).toMatch(/^Options remises par défaut/)
-  expect(list).toMatch(/✓ Rythme/)
-  expect(list).toMatch(/✓ Coût/)
+  expect(list).toMatch(/· Rythme ·/)
+  expect(list).toMatch(/· Coût/)
   expect(list).toMatch(/Style : Standard/)
-  expect(list).toMatch(/· Couleurs du thème/)
+  expect(list).toMatch(/✓ Couleurs du thème/)
 })
 
 test('a /config change applies at once, over a ⚙ switch', async ($, on) => {
@@ -877,11 +912,11 @@ test('a /config change applies at once, over a ⚙ switch', async ($, on) => {
   on('config.set', ($, e) => ({ value: (e as { value: unknown }).value }) as never)
   await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
   await clock.advance(1_000)
-  await $.config.set({ key: 'better-hud.weekLabel', value: 'Semaine' } as never)
+  await $.config.set({ key: 'better-hud.weekLabel', value: 'Sem.' } as never)
   await $.config.set({ key: 'better-hud.showFiveHour', value: false } as never)
   const ui = await mountOn($, 'desktop')
-  expect(await ui.find({ type: 'Text', text: /^Semaine$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^5h$/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'limit-week' }))?.props.label).toBe('Sem. ▸')
+  expect(await ui.find({ type: 'Button', key: 'limit-five-hour' })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -936,7 +971,14 @@ test('a limit bar marks the time gone; past 80 % its frame turns orange; zones a
   expect((await desktop.find({ type: 'Box', key: 'week' }) as { props: Record<string, unknown> }).props.borderColor).toBeUndefined()
   await desktop.unmount()
 
-  const terminal = await mountOn($, 'terminal')
+  // 120 columns: at 100, Semaine and the reset leave each bar 3 cells, too few for a marker.
+  const terminal = await $.ui.mount({
+    plugin: 'better-hud',
+    surface: 'terminal',
+    component: 'AbovePrompt',
+    viewport: { columns: 120, rows: 40 },
+    props: { hasSurvey: false, isWorking: true, maxRows: 10 },
+  } as never)
   const bars = (await terminal.findAll({ type: 'Text', text: /^[█░│]*[█░][█░│]* $/ })) as Array<{ text: string }>
   expect(bars.some(found => found.text.includes('│'))).toBe(true)
   expect((await terminal.findAll({ type: 'Text', text: /^│$/ })).length).toBe(1)
@@ -1050,4 +1092,150 @@ test('the context pill marks where it compacts', async ($, on) => {
   const pill = svgs.find(svg => String(svg.props.alt).startsWith('Contexte'))!
   expect(String(pill.props.source)).toContain('fill="#d4a72c"')
   await ui.unmount()
+})
+
+const inHours = (hours: number) => new Date(NOW + hours * 3_600_000).toISOString()
+
+test('the forecast: ⚠ when a limit will reach 100 % before it starts over, one toast, and the detail', async ($, on) => {
+  const clock = await quietBand($, on)
+  const toasts: string[] = []
+  const seen = noticeLog($)
+  on('ui.toast', ($, e) => {
+    toasts.push(String((e as { text?: string }).text ?? ''))
+    return { value: undefined } as never
+  })
+  let five = 20
+  on('session.usage', () => ({
+    value: {
+      ...USAGE,
+      rateLimits: [
+        { kind: 'five_hour', percentUsed: five, resetsAt: inHours(3) },
+        { kind: 'seven_day', percentUsed: 6, resetsAt: inHours(150) },
+      ],
+    },
+  }) as never)
+  const measure = async (ms = 1_000) => {
+    await clock.advance(ms)
+    await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+    await clock.advance(1_000)
+  }
+  await measure()
+
+  // 20 % in the 2 h gone: 50 % at the reset, it holds. The label opens the detail.
+  let ui = await mountOn($, 'desktop')
+  expect(await ui.find({ type: 'Text', text: /⚠/ })).toBeUndefined()
+  await ui.press({ key: 'limit-five-hour' })
+  expect((await ui.find({ type: 'Button', key: 'limit-five-hour' }))?.props.label).toBe('5h ▾')
+  expect(await ui.find({ type: 'Text', text: /50 % à la remise à zéro : ça tient/ })).toBeDefined()
+  await ui.unmount()
+
+  // 60 % in 2 h: 100 % in 1h20, before the reset in 3 h.
+  five = 60
+  await measure()
+  expect((await seen()).filter(text => /5h : au rythme actuel, 100 % dans 1h(19|20), avant la remise à zéro/.test(text)).length).toBe(1)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    ui = await mountOn($, surface)
+    expect(await ui.find({ type: 'Text', text: /^ ?⚠ 1h(19|20)$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /au rythme actuel, 100 % dans 1h(19|20), avant la remise à zéro/ })).toBeDefined()
+    await ui.unmount()
+  }
+  await measure()
+  expect((await seen()).filter(text => /100 % dans/.test(text)).length).toBe(1)
+
+  // From 80 % the share itself turns orange, as the frame does.
+  five = 85
+  await measure()
+  ui = await mountOn($, 'desktop')
+  expect((await ui.find({ type: 'Text', text: /^85%$/ }))?.props.color).toBe('#ff8700')
+  await ui.unmount()
+  await $.command.run({ command: 'hud', args: 'prévision off' } as never)
+  ui = await mountOn($, 'desktop')
+  expect(await ui.find({ type: 'Text', text: /^⚠/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a running item shows its time; long work that ends raises a toast', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  const toasts: string[] = []
+  const seen = noticeLog($)
+  on('ui.toast', ($, e) => {
+    toasts.push(String((e as { text?: string }).text ?? ''))
+    return { value: undefined } as never
+  })
+  on('tool.call', async ($, e) => {
+    const input = e as { tool: string; run_in_background?: boolean }
+    if (input.tool === 'Bash' && input.run_in_background) {
+      return { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1' }, text: 'ok' } as never
+    }
+    return { result: {}, text: 'ok' } as never
+  })
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(5_000)
+  await $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Lancer les tests', run_in_background: true } as never)
+  const measure = async (ms: number) => {
+    await clock.advance(ms)
+    await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+    await clock.advance(1)
+  }
+  await measure(5 * 60_000)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await mountOn($, surface)
+    // Right of its ■, each second.
+    expect(await ui.find({ type: 'Text', text: /^ [45]m$/ })).toBeDefined()
+    await ui.unmount()
+  }
+  expect((await seen()).some(text => /Terminé/.test(text))).toBe(false)
+  await $.tool.call({ tool: 'TaskStop', task_id: 'b1' } as never)
+  await measure(5_000)
+  expect((await seen()).filter(text => /^Terminé : Lancer les tests \(5m\)$/.test(text)).length).toBe(1)
+  await measure(10_000)
+  expect((await seen()).filter(text => /Terminé/.test(text)).length).toBe(1)
+})
+
+test('the ⚙ panel ends with Par défaut and a test of the notifications', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  const toasts: string[] = []
+  const seen = noticeLog($)
+  on('ui.toast', ($, e) => {
+    toasts.push(String((e as { text?: string }).text ?? ''))
+    return { value: undefined } as never
+  })
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+  await $.command.run({ command: 'hud', args: 'rythme off' } as never)
+  const ui = await mountOn($, 'desktop')
+  await ui.press({ key: 'gear' })
+  await ui.press({ key: 'test-notifications' })
+  await clock.advance(6_000)
+  const tests = (await seen()).filter(text => /\(test\)/.test(text))
+  expect(tests.length).toBe(3)
+  expect(tests[1]).toMatch(/au rythme actuel, 100 % dans/)
+  expect(tests[2]).toMatch(/Terminé/)
+  // The band draws them itself, with no name before them: a card each.
+  expect(toasts.length).toBe(0)
+  const cards = async () =>
+    (await ui.findAll({ type: 'Svg' })).filter(found => /^\(test\)/.test(String((found as { props: { alt?: string } }).props.alt)))
+  expect((await cards()).length).toBe(3)
+  const terminal = await mountOn($, 'terminal')
+  expect(await terminal.find({ type: 'Text', text: /^\(test\) Terminé : Lancer les tests \(12m\)$/ })).toBeDefined()
+  await terminal.unmount()
+  // 20 s after it came, a notification is gone.
+  await clock.advance(20_000)
+  expect((await cards()).length).toBe(0)
+  await ui.press({ key: 'reset-options' })
+  await ui.unmount()
+  expect((await $.command.run({ command: 'hud', args: 'list' } as never)).text).toMatch(/· Rythme ·/)
+})
+
+base('by default: Rythme, Courbe and the Session row are off, the theme colors on', async ($, on) => {
+  await quietBand($, on)
+  const list = (await $.command.run({ command: 'hud', args: 'list' } as never)).text
+  expect(list).toMatch(/· Rythme/)
+  expect(list).toMatch(/· Courbe/)
+  expect(list).toMatch(/Session : · Coût · · Jour \(sans effet\) · · Modèle · · Chrono/)
+  expect(list).toMatch(/✓ Couleurs du thème/)
+  expect(list).toMatch(/✓ Prévision/)
+  expect(list).toMatch(/✓ Fin des travaux/)
 })

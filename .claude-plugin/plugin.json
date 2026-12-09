@@ -1,6 +1,6 @@
 {
   "name": "better-hud",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Better HUD: band above the prompt with session cost, 5-hour and weekly limits (pace, reset time) the model, today's cost, the context by category, the progress of tasks and background work, errors and waiting permissions, and /hud.",
   "author": {
     "name": "Fargus"
@@ -20,30 +20,6 @@
       "description": "La limite hebdomadaire (tous modèles).",
       "default": true
     },
-    "showBars": {
-      "type": "boolean",
-      "title": "Limites · Barres",
-      "description": "Une barre de progression dans les puces 5h et Semaine.",
-      "default": true
-    },
-    "showPace": {
-      "type": "boolean",
-      "title": "Limites · Rythme",
-      "description": "Le rythme +/- : positif, vous consommez moins vite que le temps ne passe.",
-      "default": true
-    },
-    "showReset": {
-      "type": "boolean",
-      "title": "Limites · Remise à zéro",
-      "description": "L'heure à laquelle chaque limite repart à zéro.",
-      "default": true
-    },
-    "showSparkline": {
-      "type": "boolean",
-      "title": "Limites · Courbe",
-      "description": "Une petite courbe de la limite 5h sur les 5 dernières heures, à côté de sa puce.",
-      "default": true
-    },
     "showSpend": {
       "type": "boolean",
       "title": "Limites · Plafond",
@@ -56,29 +32,59 @@
       "description": "Une notification quand la limite 5h ou hebdomadaire passe 80 % et 90 %, et quand elle repart à zéro.",
       "default": true
     },
+    "showBars": {
+      "type": "boolean",
+      "title": "Détails · Barres",
+      "description": "Une barre de progression dans les puces 5h et Semaine.",
+      "default": true
+    },
+    "showPace": {
+      "type": "boolean",
+      "title": "Détails · Rythme",
+      "description": "Le rythme +/- en points entiers : positif, vous consommez moins vite que le temps ne passe.",
+      "default": false
+    },
+    "showReset": {
+      "type": "boolean",
+      "title": "Détails · Remise à zéro",
+      "description": "L'heure à laquelle chaque limite repart à zéro.",
+      "default": true
+    },
+    "showSparkline": {
+      "type": "boolean",
+      "title": "Détails · Courbe",
+      "description": "Une petite courbe de la limite 5h sur les 5 dernières heures, à côté de sa puce.",
+      "default": false
+    },
+    "showForecast": {
+      "type": "boolean",
+      "description": "Au rythme tenu depuis le début de la période : ⚠ et le temps restant quand la limite atteindra 100 % avant sa remise à zéro, et une notification la première fois.",
+      "title": "Détails · Prévision",
+      "default": true
+    },
     "showSession": {
       "type": "boolean",
       "title": "Session · Coût",
       "description": "Le coût de la session et le contexte.",
-      "default": true
+      "default": false
     },
     "showDaily": {
       "type": "boolean",
       "title": "Session · Jour",
       "description": "À côté du coût de la session, ce qu'ont coûté toutes les sessions du jour.",
-      "default": true
+      "default": false
     },
     "showModel": {
       "type": "boolean",
       "title": "Session · Modèle",
       "description": "Le modèle et l'effort de la conversation principale.",
-      "default": true
+      "default": false
     },
     "showTurn": {
       "type": "boolean",
       "title": "Session · Chrono",
       "description": "La durée du tour en cours, puis la durée, les jetons et la part de cache du dernier tour.",
-      "default": true
+      "default": false
     },
     "showProgress": {
       "type": "boolean",
@@ -104,6 +110,12 @@
       "description": "Un outil en échec, pendant 15 secondes, et une demande d'autorisation en attente.",
       "default": true
     },
+    "jobAlerts": {
+      "type": "boolean",
+      "description": "Une notification quand un travail en arrière-plan d’une minute ou plus se termine.",
+      "title": "Activité · Fin des travaux",
+      "default": true
+    },
     "style": {
       "type": "string",
       "title": "Apparence · Style",
@@ -119,7 +131,7 @@
       "type": "boolean",
       "title": "Apparence · Couleurs du thème",
       "description": "Le texte du bandeau dans les couleurs du thème plutôt que dans sa propre palette.",
-      "default": false
+      "default": true
     },
     "sessionLabel": {
       "type": "string",
@@ -137,7 +149,7 @@
       "type": "string",
       "title": "Avancé · Libellé semaine",
       "description": "Le libellé de la puce hebdomadaire.",
-      "default": "Week"
+      "default": "Semaine"
     },
     "refreshSeconds": {
       "type": "number",
