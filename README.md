@@ -4,7 +4,7 @@ Un bandeau au-dessus de la zone de saisie de Claude Code, pour savoir d'un coup 
 
 Auteur : **Fargus**
 
-![Le bandeau Better HUD dans l'app de bureau, avec la rangée de réglages ⚙ ouverte](docs/bandeau.png)
+![Le bandeau Better HUD dans l'app de bureau : les tâches, le travail en arrière-plan et les limites 5h et Semaine](docs/bandeau.png)
 
 ## Ce qu'il affiche
 
