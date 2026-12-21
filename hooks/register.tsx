@@ -76,6 +76,7 @@ export const OPTIONS = [
   { key: 'jobAlerts', label: 'Fin des travaux', group: 'Activité', value: true, needs: ['showProgress'] },
   { key: 'style', label: 'Style', group: 'Apparence', value: 'standard' },
   { key: 'themeColors', label: 'Couleurs du thème', group: 'Apparence', value: true },
+  { key: 'waitSound', label: 'Son d’attente', group: 'Apparence', value: true, aliases: ['son'] },
   { key: 'sessionLabel', label: 'Libellé du coût', group: 'Avancé', value: 'S' },
   { key: 'fiveHourLabel', label: 'Libellé 5h', group: 'Avancé', value: '5h' },
   { key: 'weekLabel', label: 'Libellé semaine', group: 'Avancé', value: 'Semaine' },
@@ -1913,6 +1914,40 @@ function noticeTree(ui: ReturnType<EngineInterface['ui']['resolve']>, notices: r
   )
 }
 
+// ── The waiting sound ──
+// A sonar ping when Claude stops for you: a permission to give, a question to answer, a plan to
+// approve, a connector asking for details. Not at the end of each reply. Two asks a moment apart
+// (a plan's approval is also a permission) ring once.
+
+const WAIT_SOUND = 'sounds/attente.wav'
+const WAIT_SOUND_GAP_MS = 2_000
+/** Waits this long first, so the sonar follows the app's own Windows banner sound instead of covering it. */
+const WAIT_SOUND_DELAY_MS = 3_000
+let lastWaitSound = -Infinity
+
+async function waitSound($: EngineInterface, force = false) {
+  if (!force && !(await currentOptions($)).waitSound) return
+  const now = await $.clock.now()
+  if (!force && now - lastWaitSound < WAIT_SOUND_GAP_MS) return
+  lastWaitSound = now
+  if (!force) await $.clock.sleep(WAIT_SOUND_DELAY_MS)
+  await playWaitSound($).catch(() => undefined)
+}
+
+/**
+ * The engine has no audio player on Windows (`$.audio.play` resolves there
+ * without a sound), so on Windows the WAV goes to Windows' own player.
+ */
+async function playWaitSound($: EngineInterface) {
+  const root = $.plugin.root
+  if (!/^[A-Za-z]:[\\/]/.test(root)) return $.audio.play({ asset: WAIT_SOUND }, { gain: 0.8 })
+  const file = (root.replace(/[\\/]+$/, '') + '\\' + WAIT_SOUND.replace(/\//g, '\\')).replace(/'/g, "''")
+  await $.process.run(
+    ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', `(New-Object Media.SoundPlayer '${file}').PlaySync()`],
+    { timeoutMs: 10_000 },
+  )
+}
+
 /** The ⚙ panel's last button: one notification of each kind, a few seconds apart. */
 function testNotifications($: EngineInterface, o: Options) {
   const samples: [string, Notice['tone']][] = [
@@ -1920,6 +1955,7 @@ function testNotifications($: EngineInterface, o: Options) {
     [forecastAlert(o.weekLabel, { percent: 48, forecastMs: 2 * 24 * HOUR, resetsInMs: 3 * 24 * HOUR }), 'forecast'],
     [jobAlert('Lancer les tests', 12 * 60_000), 'done'],
   ]
+  void waitSound($, true)
   samples.forEach(([text, tone], i) => {
     const show = () => void notice($, `(test) ${text}`, tone)
     if (i === 0) show()
@@ -1978,6 +2014,23 @@ export const register: Register = (on, rawOptions) => {
   // A dialog about to ask: the band says so until the call goes on or is refused.
   on('classic.PermissionRequest', async ($, e, next) => {
     await permissionAsked($, e.tool_name).catch(() => undefined)
+    void waitSound($).catch(() => undefined)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // A question to answer or a plan to approve: Claude goes on only once you have.
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    void waitSound($).catch(() => undefined)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+  on('tool.call', { tool: 'ExitPlanMode' }, async ($, e, next) => {
+    void waitSound($).catch(() => undefined)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // A connector asking you for details.
+  on('classic.Elicitation', async ($, e, next) => {
+    void waitSound($).catch(() => undefined)
     return next(e)
   }).catch(($, e, next) => next(e))
 

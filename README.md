@@ -19,6 +19,7 @@ Auteur : **Fargus**
 - **Alertes** : une notification quand la limite de 5 heures, la limite hebdomadaire ou le plafond passe 80 %, puis 90 %, quand elle est remise à zéro, et la première fois que la prévision annonce 100 % avant la remise à zéro (à partir de 25 % utilisés).
 - **Fin des travaux** : une notification quand un travail en arrière-plan d'une minute ou plus se termine (`Terminé : Lancer les tests (12m)`).
 - **Notifications** : le bandeau dessine lui-même ses notifications, juste au-dessus de ses lignes, empilées de la plus ancienne à la plus récente (quatre au plus). Chacune a une icône de sa couleur (⚠ alerte, ↗ prévision, ✓ fin d'un travail), arrive en glissant, reste 20 secondes puis s'efface en fondu. Dans le terminal, elles s'affichent en lignes, sans animation.
+- **Son d'attente** : un son de sonar quand Claude attend votre réponse pour continuer : une autorisation à donner, une question à choix, un plan à approuver, un connecteur qui demande des informations. Il ne sonne pas à la fin de chaque réponse. Deux demandes à moins de 2 secondes d'intervalle ne sonnent qu'une fois. Il arrive 3 secondes après la demande, pour ne pas couvrir le son de la bannière Windows. Sous Windows, c'est le lecteur de Windows qui le joue, dans l'app de bureau comme dans le terminal ; sous Linux, dans un terminal, il ne joue rien.
 - **⚡ Chargés** : pendant 15 secondes, une ligne tout en haut nomme le skill, l'agent de plugin ou le connecteur (MCP) qui vient de servir, ou les outils que Claude vient de charger, avec le plugin d'où ils viennent. Elle se cache seule 15 secondes après le dernier usage, en fondu.
 - **⚠ Permission** : quand une fenêtre de permission attend votre réponse, une ligne en haut le dit, jusqu'à ce que vous répondiez.
 - **✖ Erreur** : un outil qui échoue s'affiche 15 secondes sur la ligne Chargés, avec le début du message d'erreur.
@@ -56,12 +57,12 @@ Cliquez sur **⚙** au bout du bandeau : les options s'affichent en grille, une 
 | Détails | Barres · Rythme · Remise à zéro · Courbe · Prévision |
 | Session | Coût · Jour · Modèle · Chrono |
 | Activité | Tâches · Texte entier · Chargés · Erreurs · Fin des travaux |
-| Apparence | Style · Couleurs du thème |
+| Apparence | Style · Couleurs du thème · Son d'attente |
 | Général | Par défaut · Tester les notifications |
 
 Dans l'app de bureau, une option affichée est un bouton plein, une option masquée un bouton grisé. Dans le terminal, ✓ veut dire affiché, · masqué. Une option sans effet pour le moment est marquée ◌ et grisée : par exemple Barres, Rythme et Remise à zéro quand 5h et Semaine sont tous deux masqués, Courbe sans 5h, Jour sans Coût, Texte entier et Fin des travaux sans Tâches. Elle reste cliquable.
 
-La dernière ligne du panneau, **Général**, regroupe deux actions : **Par défaut** remet chaque option à sa valeur par défaut, et **Tester les notifications** affiche un exemple de chaque notification, à quelques secondes d'intervalle : une alerte de limite, une prévision et la fin d'un travail.
+La dernière ligne du panneau, **Général**, regroupe deux actions : **Par défaut** remet chaque option à sa valeur par défaut, et **Tester les notifications** fait entendre le son d'attente et affiche un exemple de chaque notification, à quelques secondes d'intervalle : une alerte de limite, une prévision et la fin d'un travail.
 
 Le choix s'applique tout de suite et reste enregistré d'une session à l'autre. Une option changée dans `/config` s'applique aussi tout de suite, et l'emporte sur le choix fait au ⚙ pour cette option. Dans l'ordre, la dernière qui parle gagne : la valeur par défaut, `/config` au début de la session, ses changements depuis, puis le ⚙ et `/hud`.
 
@@ -104,6 +105,7 @@ Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, so
 | Activité | `jobAlerts` | booléen | `true` | Fin des travaux : une notification quand un travail d'une minute ou plus se termine |
 | Apparence | `style` | texte | `standard` | Style : `standard`, `minimal` ou `neon` |
 | Apparence | `themeColors` | booléen | `true` | Couleurs du thème : le texte dans les couleurs du thème |
+| Apparence | `waitSound` | booléen | `true` | Son d'attente : un son quand Claude attend votre réponse pour continuer |
 | Avancé | `sessionLabel` | texte | `S` | Libellé de la puce du coût |
 | Avancé | `fiveHourLabel` | texte | `5h` | Libellé de la puce 5 heures |
 | Avancé | `weekLabel` | texte | `Semaine` | Libellé de la puce hebdomadaire |

@@ -1238,4 +1238,47 @@ base('by default: Rythme, Courbe and the Session row are off, the theme colors o
   expect(list).toMatch(/✓ Couleurs du thème/)
   expect(list).toMatch(/✓ Prévision/)
   expect(list).toMatch(/✓ Fin des travaux/)
+  expect(list).toMatch(/✓ Son d’attente/)
+})
+
+test('a sonar rings when Claude waits for you, once for two asks together, never for a plain call', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  const played: string[] = []
+  on('audio.play', ($, e) => {
+    played.push(String((e as { clip: { asset?: string } }).clip.asset))
+    return { value: undefined } as never
+  })
+  // On Windows the sonar goes to Windows' own player instead.
+  on('process.run', ($, e) => {
+    const argv = (e as { argv: readonly string[] }).argv
+    if (argv.some(arg => arg.includes('attente.wav'))) played.push('sounds/attente.wav')
+    return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
+  })
+  on('classic.PermissionRequest', () => ({}) as never)
+  on('classic.Elicitation', () => ({}) as never)
+  on('tool.call', () => ({ result: {}, text: 'ok' }) as never)
+  await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+  await clock.advance(1_000)
+
+  await $.tool.call({ tool: 'Bash', command: 'ls', description: 'Lister' } as never)
+  await clock.advance(5_000)
+  expect(played.length).toBe(0)
+
+  // A plan to approve is also a permission: one ring for both.
+  await $.tool.call({ tool: 'ExitPlanMode', plan: 'Plan' } as never)
+  await $.classic.PermissionRequest({ tool_name: 'ExitPlanMode', tool_input: {} } as never)
+  await clock.advance(5_000)
+  expect(played).toEqual(['sounds/attente.wav'])
+
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
+  await clock.advance(5_000)
+  await $.classic.Elicitation({ mcp_server_name: 'x', message: 'Clé ?' } as never)
+  await clock.advance(5_000)
+  expect(played.length).toBe(3)
+
+  await $.command.run({ command: 'hud', args: 'son off' } as never)
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm x' } } as never)
+  await clock.advance(5_000)
+  expect(played.length).toBe(3)
 })

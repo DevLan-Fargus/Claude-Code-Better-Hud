@@ -1,6 +1,6 @@
 {
   "name": "better-hud",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Better HUD: band above the prompt with session cost, 5-hour and weekly limits (pace, reset time) the model, today's cost, the context by category, the progress of tasks and background work, errors and waiting permissions, and /hud.",
   "author": {
     "name": "Fargus"
@@ -131,6 +131,12 @@
       "type": "boolean",
       "title": "Apparence · Couleurs du thème",
       "description": "Le texte du bandeau dans les couleurs du thème plutôt que dans sa propre palette.",
+      "default": true
+    },
+    "waitSound": {
+      "type": "boolean",
+      "title": "Apparence · Son d’attente",
+      "description": "Un son de sonar quand Claude attend votre réponse pour continuer : une autorisation, une question, un plan à approuver, un connecteur qui demande des informations.",
       "default": true
     },
     "sessionLabel": {
