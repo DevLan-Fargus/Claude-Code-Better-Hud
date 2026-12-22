@@ -878,16 +878,17 @@ test('the ⚙ panel groups its options; one with no effect shows ◌', async ($,
   }
   await $.command.run({ command: 'hud', args: '5h off' } as never)
   await $.command.run({ command: 'hud', args: 'semaine off' } as never)
+  await $.command.run({ command: 'hud', args: 'plafond off' } as never)
   const ui = await mountOn($, 'desktop')
   const bars = await ui.find({ type: 'Button', key: 'toggle-showBars' })
   expect(bars?.props.label).toBe('◌ Barres')
   expect(bars?.props.dimColor).toBe(true)
   // On the desktop an option on is a filled button, one off or with no effect a plain one.
-  expect((await ui.find({ type: 'Button', key: 'toggle-showSpend' }))?.props.variant).toBe('primary')
+  expect((await ui.find({ type: 'Button', key: 'toggle-limitAlerts' }))?.props.variant).toBe('primary')
   expect((await ui.find({ type: 'Button', key: 'toggle-showFiveHour' }))?.props.variant).toBeUndefined()
   expect(bars?.props.variant).toBeUndefined()
   await ui.unmount()
-  expect((await $.command.run({ command: 'hud', args: 'list' } as never)).text).toMatch(/^Limites : · 5h · · Semaine · ✓ Plafond · ✓ Alertes\nDétails : ✓ Barres \(sans effet\)/)
+  expect((await $.command.run({ command: 'hud', args: 'list' } as never)).text).toMatch(/^Limites : · 5h · · Semaine · · Plafond · ✓ Alertes\nDétails : ✓ Barres \(sans effet\)/)
 })
 
 test('/hud knows the older names, and /hud défaut puts every option back', async ($, on) => {
@@ -1256,8 +1257,14 @@ test('a sonar rings when Claude waits for you, once for two asks together, never
     return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
   })
   on('classic.PermissionRequest', () => ({}) as never)
-  on('classic.Elicitation', () => ({}) as never)
-  on('tool.call', () => ({ result: {}, text: 'ok' }) as never)
+  // A question waits until it is answered; any other call returns at once.
+  let answer = () => {}
+  const waiting = () => new Promise<void>(resolve => (answer = resolve))
+  on('classic.Elicitation', async () => (await waiting(), {}) as never)
+  on('tool.call', async ($, e) => {
+    if (/^(AskUserQuestion|ExitPlanMode)$/.test(e.tool as string)) await waiting()
+    return { result: {}, text: 'ok' } as never
+  })
   await $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
   await clock.advance(1_000)
 
@@ -1266,14 +1273,29 @@ test('a sonar rings when Claude waits for you, once for two asks together, never
   expect(played.length).toBe(0)
 
   // A plan to approve is also a permission: one ring for both.
-  await $.tool.call({ tool: 'ExitPlanMode', plan: 'Plan' } as never)
+  const plan = $.tool.call({ tool: 'ExitPlanMode', plan: 'Plan' } as never)
+  await clock.advance(10)
   await $.classic.PermissionRequest({ tool_name: 'ExitPlanMode', tool_input: {} } as never)
   await clock.advance(5_000)
   expect(played).toEqual(['sounds/attente.wav'])
+  answer()
+  await plan
 
-  await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
+  const question = $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
   await clock.advance(5_000)
-  await $.classic.Elicitation({ mcp_server_name: 'x', message: 'Clé ?' } as never)
+  answer()
+  await question
+  const details = $.classic.Elicitation({ mcp_server_name: 'x', message: 'Clé ?' } as never)
+  await clock.advance(5_000)
+  answer()
+  await details
+  expect(played.length).toBe(3)
+
+  // Answered before the ping: no sound.
+  const quick = $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
+  await clock.advance(1_000)
+  answer()
+  await quick
   await clock.advance(5_000)
   expect(played.length).toBe(3)
 
@@ -1281,4 +1303,184 @@ test('a sonar rings when Claude waits for you, once for two asks together, never
   await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm x' } } as never)
   await clock.advance(5_000)
   expect(played.length).toBe(3)
+})
+
+const limitsAt = (five: number) => ({ ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: five, resetsAt: new Date(NOW + 3 * 3_600_000).toISOString() }] })
+const measure = ($: Parameters<TestBody>[0]) => $.session.measure({ context: USAGE.context, rateLimits: [] } as never)
+const bandTexts = async ($: Parameters<TestBody>[0]) => {
+  const ui = await mountOn($, 'terminal')
+  const texts = (await ui.findAll({ type: 'Text' })).map(found => String((found as { text?: string }).text))
+  await ui.unmount()
+  return texts
+}
+
+test('a permission a hook answers leaves no line and no sonar; another loop’s call leaves the line', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  let played = 0
+  on('audio.play', () => (played++, { value: undefined }) as never)
+  on('process.run', () => (played++, { value: { exitCode: 0, stdout: '', stderr: '' } }) as never)
+  let decided = true
+  on('classic.PermissionRequest', () => (decided ? { decision: { behavior: 'allow' } } : {}) as never)
+  on('tool.call', () => ({ result: {}, text: 'ok' }) as never)
+  await measure($)
+  await clock.advance(1_000)
+  const line = async () => (await bandTexts($)).some(text => /Permission demandée/.test(text))
+
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} } as never)
+  expect(await line()).toBe(false)
+  await clock.advance(5_000)
+  expect(played).toBe(0)
+
+  decided = false
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} } as never)
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a9' } as never)
+  await clock.advance(100)
+  expect(await line()).toBe(true)
+  await $.tool.call({ tool: 'Bash', command: 'ls' } as never)
+  await clock.advance(100)
+  expect(await line()).toBe(false)
+})
+
+test('a long foreground command raises no end notice', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  let finish = () => {}
+  on('tool.call', async () => {
+    await new Promise<void>(resolve => (finish = resolve))
+    return { result: {}, text: 'ok' } as never
+  })
+  await measure($)
+  await clock.advance(5_000)
+  const call = $.tool.call({ tool: 'Bash', command: 'ls', description: 'Lister' } as never)
+  await clock.advance(120_000)
+  finish()
+  await call
+  await measure($)
+  await clock.advance(1_000)
+  expect((await bandTexts($)).filter(text => /^Terminé/.test(text))).toEqual([])
+})
+
+test('the forecast is announced once per window; at 100 % nothing is forecast', async ($, on) => {
+  const clock = await quietBand($, on)
+  let five = 38
+  on('session.usage', () => ({ value: limitsAt(five) }) as never)
+  await measure($)
+  await clock.advance(1_000)
+  let said = 0
+  for (five of [41, 41, 45, 45, 49]) {
+    await measure($)
+    await clock.advance(1_000)
+    said += (await bandTexts($)).filter(text => /au rythme actuel/.test(text)).length
+    await clock.advance(5 * 60_000)
+  }
+  expect(said).toBe(1)
+  five = 100
+  await measure($)
+  await clock.advance(1_000)
+  const ui = await mountOn($, 'terminal')
+  await ui.press({ key: 'limit-five-hour' })
+  await ui.unmount()
+  expect((await bandTexts($)).filter(text => /au rythme actuel/.test(text))).toEqual([])
+})
+
+test('a persistent monitor never shows as work under way, even once a turn ends', async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('tool.call', () => ({ result: { taskId: 'm1', persistent: true }, text: 'ok' }) as never)
+  on('classic.Stop', () => ({}) as never)
+  await measure($)
+  await clock.advance(1_000)
+  await $.tool.call({ tool: 'Monitor', description: 'Journaux', command: 'tail', persistent: true } as never)
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [{ id: 'm1', type: 'monitor', status: 'running', description: 'Journaux' }] } as never)
+  expect((await bandTexts($)).filter(text => /Journaux|en cours/.test(text))).toEqual([])
+})
+
+test('a subagent resumed after its end starts its time over, and its second end is announced', async ($, on) => {
+  const agent = { id: 'a1', description: 'Explorer', type: 'x', status: 'running' }
+  const clock = await quietBand($, on, [agent, { id: 'a2', description: 'Autre', type: 'x', status: 'running' }])
+  on('session.usage', () => ({ value: USAGE }) as never)
+  const pass = async (ms: number) => {
+    await clock.advance(ms)
+    await measure($)
+    await clock.advance(1_000)
+  }
+  const ends = async () => (await bandTexts($)).filter(text => /^Terminé : Explorer/.test(text))
+  await pass(0)
+  await pass(120_000)
+  agent.status = 'completed'
+  await pass(35_000)
+  await pass(1_000)
+  expect((await ends()).length).toBe(1)
+  await pass(20 * 60_000)
+  agent.status = 'running'
+  await pass(35_000)
+  await pass(90_000)
+  agent.status = 'completed'
+  await pass(5_000)
+  await pass(1_000)
+  expect(await ends()).toEqual(['Terminé : Explorer (1m)'])
+})
+
+test('with Chrono and Tâches off, a running turn or job does not redraw the band each second', { options: { showTurn: false, showProgress: false } } as never, async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('turn.start', () => ({ turnId: 't' }) as never)
+  on('session.start', ($, e) => ({ cwd: (e as { cwd: string }).cwd }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.model', () => ({ value: 'claude-opus-5-5' }) as never)
+  on('tool.call', () => ({ result: { backgroundTaskId: 'b1' }, text: 'ok' }) as never)
+  let renders = 0
+  on('ui.render', ($, e, next) => {
+    renders++
+    return next(e)
+  })
+  await $.session.start({ cwd: '/x' } as never)
+  await clock.advance(1_000)
+  const ui = await mountOn($, 'desktop')
+  await $.turn.start({ turnId: 't', prompt: '' } as never)
+  await $.tool.call({ tool: 'Bash', command: 'x', run_in_background: true } as never)
+  await clock.advance(1_000)
+  renders = 0
+  await clock.advance(60_000)
+  expect(renders).toBeLessThan(10)
+  await ui.unmount()
+})
+
+test('a session begun yesterday shows what it cost today', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  let usd = 10
+  let daily: unknown
+  on('store.get', ($, e) => ({ value: (e as { key: string }).key === 'daily' ? daily : undefined }) as never)
+  on('store.set', ($, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    if (key === 'daily') daily = value
+    return { value: undefined } as never
+  })
+  on('config.list', () => ({ value: [] }) as never)
+  on('fs.write', () => undefined as never)
+  on('session.measure', () => ({ changed: [] }) as never)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('session.id', () => ({ value: 'A' }) as never)
+  on('session.usage', () => ({ value: { ...USAGE, startedAt: NOW - 40 * 3_600_000, cost: { usd } } }) as never)
+  await measure($)
+  await clock.advance(1_000)
+  usd = 11
+  await measure($)
+  await clock.advance(1_000)
+  expect((await bandTexts($)).join('|')).toMatch(/jour \$1\.00/)
+})
+
+test('a /config change also drops the ⚙ choice kept in the store', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const store: Record<string, unknown> = { overrides: { showBars: false, showWeek: false } }
+  on('store.get', ($, e) => ({ value: store[(e as { key: string }).key] }) as never)
+  on('store.set', ($, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    store[key] = value
+    return { value: undefined } as never
+  })
+  on('config.set', ($, e) => ({ value: (e as { value: unknown }).value }) as never)
+  await $.config.set({ key: 'better-hud.showBars', value: true, provider: { plugin: 'better-hud', tier: 'user' } } as never)
+  expect(store.overrides).toEqual({ showWeek: false })
 })

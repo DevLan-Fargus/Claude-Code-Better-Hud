@@ -19,9 +19,9 @@ Auteur : **Fargus**
 - **Alertes** : une notification quand la limite de 5 heures, la limite hebdomadaire ou le plafond passe 80 %, puis 90 %, quand elle est remise à zéro, et la première fois que la prévision annonce 100 % avant la remise à zéro (à partir de 25 % utilisés).
 - **Fin des travaux** : une notification quand un travail en arrière-plan d'une minute ou plus se termine (`Terminé : Lancer les tests (12m)`).
 - **Notifications** : le bandeau dessine lui-même ses notifications, juste au-dessus de ses lignes, empilées de la plus ancienne à la plus récente (quatre au plus). Chacune a une icône de sa couleur (⚠ alerte, ↗ prévision, ✓ fin d'un travail), arrive en glissant, reste 20 secondes puis s'efface en fondu. Dans le terminal, elles s'affichent en lignes, sans animation.
-- **Son d'attente** : un son de sonar quand Claude attend votre réponse pour continuer : une autorisation à donner, une question à choix, un plan à approuver, un connecteur qui demande des informations. Il ne sonne pas à la fin de chaque réponse. Deux demandes à moins de 2 secondes d'intervalle ne sonnent qu'une fois. Il arrive 3 secondes après la demande, pour ne pas couvrir le son de la bannière Windows. Sous Windows, c'est le lecteur de Windows qui le joue, dans l'app de bureau comme dans le terminal ; sous Linux, dans un terminal, il ne joue rien.
+- **Son d'attente** : un son de sonar quand Claude attend votre réponse pour continuer : une autorisation à donner, une question à choix, un plan à approuver, un connecteur qui demande des informations. Il ne sonne pas à la fin de chaque réponse. Deux demandes à moins de 2 secondes d'intervalle ne sonnent qu'une fois. Il arrive 3 secondes après la demande, pour ne pas couvrir le son de la bannière Windows, et se tait si vous avez déjà répondu à la question. Sous Windows, c'est le lecteur de Windows qui le joue, dans l'app de bureau comme dans le terminal ; sous Linux, dans un terminal, il ne joue rien.
 - **⚡ Chargés** : pendant 15 secondes, une ligne tout en haut nomme le skill, l'agent de plugin ou le connecteur (MCP) qui vient de servir, ou les outils que Claude vient de charger, avec le plugin d'où ils viennent. Elle se cache seule 15 secondes après le dernier usage, en fondu.
-- **⚠ Permission** : quand une fenêtre de permission attend votre réponse, une ligne en haut le dit, jusqu'à ce que vous répondiez.
+- **⚠ Permission** : quand une fenêtre de permission attend votre réponse, une ligne en haut le dit. Elle s'en va quand vous refusez ou, si vous autorisez, quand l'action est terminée : Claude Code ne signale pas aux mods le moment où vous cliquez.
 - **✖ Erreur** : un outil qui échoue s'affiche 15 secondes sur la ligne Chargés, avec le début du message d'erreur.
 - **Tâches** : l'avancement en % de la liste de tâches en cours (TodoWrite, TaskCreate/TaskUpdate, ou la liste de l'app de bureau). En texte entier, les tâches s'empilent une par ligne : ✓ faite, ▸ en cours, ○ à venir.
 - **Arrière-plan** : l'avancement en % du travail en cours (sous-agents, commandes Bash ou PowerShell, y compris celles lancées par les agents d'un workflow et celles qui ne produisent aucune sortie, moniteurs, workflows), avec le nombre de tâches en cours. En texte entier, chaque travail en cours a sa ligne, avec, à droite de son ■, le temps qu'il tourne depuis (`45s`, puis `4m`), mis à jour chaque seconde ; un travail terminé disparaît de la liste. Cliquez sur un sous-agent pour afficher sa conversation, ou sur **■** pour arrêter un travail.
@@ -39,7 +39,7 @@ Une ligne qui s'en va ne disparaît pas d'un coup : elle s'estompe lentement, en
 - **Barres qui glissent** : une barre Tâches ou Arrière-plan avance vers sa nouvelle valeur en quelques pas, sans sauter.
 - **Dégradés** : dans l'app de bureau, les barres des limites passent du vert à leur couleur.
 - **Pastilles** : dans l'app de bureau, chaque élément de la ligne Chargés a sa pastille, colorée selon son type (skill en bleu, agent en violet, connecteur en turquoise, outil en gris, erreur en rouge).
-- **Courbe** : à côté de 5h, une petite courbe de la limite sur les 5 dernières heures (option `Courbe`, ou `showSparkline` dans `/config`, pour l'enlever).
+- **Courbe** : à côté de 5h, une petite courbe de la limite sur les 5 dernières heures (option `Courbe`, ou `showSparkline` dans `/config`, masquée par défaut).
 - **Styles** : Standard (puces encadrées), Minimal (texte seul, sans cadres ni dégradés) ou Néon (couleurs vives, cadres colorés), au bouton **Style** du panneau ⚙ ou avec `/hud style neon`.
 - **Couleurs du thème** : le texte du bandeau prend les couleurs du thème de Claude Code (succès, avertissement, erreur…) au lieu de sa palette. Les barres de l'app de bureau gardent la leur.
 
@@ -85,19 +85,19 @@ Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, so
 
 | Groupe | Option | Type | Par défaut | Rôle |
 | --- | --- | --- | --- | --- |
-| Limites | `showFiveHour` | booléen | `false` | 5h : la limite de 5 heures |
-| Limites | `showWeek` | booléen | `false` | Semaine : la limite hebdomadaire |
-| Limites | `showSpend` | booléen | `false` | Plafond : le plafond de dépenses, s'il existe |
-| Limites | `limitAlerts` | booléen | `false` | Alertes : une notification à 80 % et 90 %, et à la remise à zéro |
-| Détails | `showBars` | booléen | `false` | Barres : les barres dans les puces 5h et Semaine |
+| Limites | `showFiveHour` | booléen | `true` | 5h : la limite de 5 heures |
+| Limites | `showWeek` | booléen | `true` | Semaine : la limite hebdomadaire |
+| Limites | `showSpend` | booléen | `true` | Plafond : le plafond de dépenses, s'il existe |
+| Limites | `limitAlerts` | booléen | `true` | Alertes : une notification à 80 % et 90 %, et à la remise à zéro |
+| Détails | `showBars` | booléen | `true` | Barres : les barres dans les puces 5h et Semaine |
 | Détails | `showPace` | booléen | `false` | Rythme : le rythme de consommation (+/-) |
 | Détails | `showReset` | booléen | `true` | Remise à zéro : le temps avant que chaque limite reparte à zéro |
-| Détails | `showSparkline` | booléen | `true` | Courbe : la limite de 5 heures sur les 5 dernières heures |
+| Détails | `showSparkline` | booléen | `false` | Courbe : la limite de 5 heures sur les 5 dernières heures |
 | Détails | `showForecast` | booléen | `true` | Prévision : ⚠ et le temps restant quand une limite atteindra 100 % avant sa remise à zéro |
-| Session | `showSession` | booléen | `true` | Coût : le coût de la session et le contexte |
-| Session | `showDaily` | booléen | `true` | Jour : le coût de la journée, toutes sessions confondues |
-| Session | `showModel` | booléen | `true` | Modèle : le modèle et l'effort |
-| Session | `showTurn` | booléen | `true` | Chrono : le temps du tour en cours, puis les chiffres du dernier tour |
+| Session | `showSession` | booléen | `false` | Coût : le coût de la session et le contexte |
+| Session | `showDaily` | booléen | `false` | Jour : le coût de la journée, toutes sessions confondues |
+| Session | `showModel` | booléen | `false` | Modèle : le modèle et l'effort |
+| Session | `showTurn` | booléen | `false` | Chrono : le temps du tour en cours, puis les chiffres du dernier tour |
 | Activité | `showProgress` | booléen | `true` | Tâches : les lignes Tâches et Arrière-plan |
 | Activité | `fullLabels` | booléen | `true` | Texte entier : les tâches et le travail en arrière-plan empilés, un par ligne. Désactivé : version courte, coupée à 40 caractères |
 | Activité | `showLoaded` | booléen | `true` | Chargés : pendant 15 s, les skills, agents de plugin, connecteurs et outils chargés |
@@ -111,7 +111,7 @@ Les mêmes options existent dans `/config` ou dans `~/.claude/settings.json`, so
 | Avancé | `weekLabel` | texte | `Semaine` | Libellé de la puce hebdomadaire |
 | Avancé | `refreshSeconds` | nombre | `30` | Intervalle de relecture de la consommation (5 s minimum) |
 
-Pour qui modifie le mod : les options sont décrites une seule fois, dans la table `OPTIONS` de `hooks/register.tsx`. `node scripts/check-options.mjs` vérifie que `plugin.json` en reprend les clés, l'ordre, les valeurs par défaut et les titres.
+Pour qui modifie le mod : les options sont décrites une seule fois, dans la table `OPTIONS` de `hooks/register.tsx`. `node scripts/check-options.mjs` vérifie que `plugin.json` en reprend les clés, l'ordre, les valeurs par défaut et les titres, et que ce tableau en donne les bonnes valeurs.
 
 Exemple :
 

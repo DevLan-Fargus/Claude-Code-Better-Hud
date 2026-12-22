@@ -10,7 +10,7 @@
  *
  * A permission dialog waiting shows on top; a tool that fails shows for 15 s on the Chargés line.
  * S opens the context window by category. A running background item opens or stops on a press.
- * A toast warns when a limit passes 80 % and 90 %, and when it resets. /hud hides the band or
+ * A notification warns when a limit passes 80 % and 90 %, and when it resets. /hud hides the band or
  * flips an option.
  *
  * @author Fargus
@@ -60,9 +60,9 @@ export const OPTIONS = [
   { key: 'showWeek', label: 'Semaine', group: 'Limites', value: true, aliases: ['week'] },
   { key: 'showSpend', label: 'Plafond', group: 'Limites', value: true },
   { key: 'limitAlerts', label: 'Alertes', group: 'Limites', value: true },
-  { key: 'showBars', label: 'Barres', group: 'Détails', value: true, needs: ['showFiveHour', 'showWeek'] },
+  { key: 'showBars', label: 'Barres', group: 'Détails', value: true, needs: ['showFiveHour', 'showWeek', 'showSpend'] },
   { key: 'showPace', label: 'Rythme', group: 'Détails', value: false, needs: ['showFiveHour', 'showWeek'], aliases: ['pace'] },
-  { key: 'showReset', label: 'Remise à zéro', group: 'Détails', value: true, needs: ['showFiveHour', 'showWeek'], aliases: ['reset'] },
+  { key: 'showReset', label: 'Remise à zéro', group: 'Détails', value: true, needs: ['showFiveHour', 'showWeek', 'showSpend'], aliases: ['reset'] },
   { key: 'showSparkline', label: 'Courbe', group: 'Détails', value: false, needs: ['showFiveHour'] },
   { key: 'showForecast', label: 'Prévision', group: 'Détails', value: true, needs: ['showFiveHour', 'showWeek'] },
   { key: 'showSession', label: 'Coût', group: 'Session', value: false, aliases: ['session'] },
@@ -273,7 +273,7 @@ const money = (usd: number) => `$${usd.toFixed(usd < 10 ? 2 : 1)}`
 /** The pace in whole points: +53%, -4%. */
 const signed = (pace: number) => {
   const points = Math.round(pace)
-  return `${points < 0 ? '' : '+'}${points === 0 ? 0 : points}%`
+  return `${points < 0 ? '' : '+'}${points}%`
 }
 
 /** A span in minutes: 45m, 1h40, then 2j past a day. */
@@ -487,7 +487,17 @@ const forecastAlert = (label: string, limit: Limit) =>
   `${label} : au rythme actuel, 100 % dans ${minutesText(limit.forecastMs ?? 0)}` +
   (limit.resetsInMs !== undefined ? `, avant la remise à zéro (dans ${untilReset(limit.resetsInMs)})` : '')
 
-/** What changed between two readings that is worth a toast: a threshold passed, or a reset. */
+/** By limit, the reset time of the window whose forecast was announced: once per window. */
+const forecastSaid = new Map<string, number>()
+
+function isNewForecast(label: string, limit: Limit) {
+  const window = limit.resetsAt ?? 0
+  if (Math.abs(window - (forecastSaid.get(label) ?? -HOUR)) < HOUR / 2) return false
+  forecastSaid.set(label, window)
+  return true
+}
+
+/** What changed between two readings that is worth a notification: a threshold passed, a reset, a forecast. */
 function limitAlerts(before: Usage | null, after: Usage, o: Options): string[] {
   if (!before) return []
   const alerts: string[] = []
@@ -499,7 +509,7 @@ function limitAlerts(before: Usage | null, after: Usage, o: Options): string[] {
       alerts.push(`${label} : ${Math.round(now.percent)} % utilisé${reset}`)
     } else if (was.percent >= 50 && now.percent <= was.percent - 30) {
       alerts.push(`${label} : limite remise à zéro`)
-    } else if (o.showForecast && was.forecastMs === undefined && now.forecastMs !== undefined && now.percent >= FORECAST_ALERT && now.percent < 100) {
+    } else if (o.showForecast && was.forecastMs === undefined && now.forecastMs !== undefined && now.percent >= FORECAST_ALERT && now.percent < 100 && isNewForecast(label, now)) {
       alerts.push(forecastAlert(label, now))
     }
   }
@@ -537,7 +547,7 @@ function refreshUsage($: EngineInterface): Promise<void> {
           ...(threshold !== undefined ? { compactAt: threshold } : {}),
         }
         let before: Usage | null = null
-        // The same figures again leave the band as it is: nothing to redraw.
+        // The very same reading again (no reset time running) leaves the band as it is.
         const same = (a: Usage | null) => a !== null && JSON.stringify(a) === JSON.stringify(after)
         await update($, usageAtom, previous => {
           before = previous
@@ -732,6 +742,11 @@ async function configChanged($: EngineInterface, key: string, value: unknown) {
     const { [field]: _dropped, ...rest } = overrides
     return rest
   })
+  const stored = await $.store.get(STORE_KEY).catch(() => undefined)
+  if (stored && typeof stored === 'object' && field in stored) {
+    const { [field]: _old, ...rest } = stored as Record<string, unknown>
+    await $.store.set(STORE_KEY, rest as Overrides).catch(() => undefined)
+  }
   if (field === 'refreshSeconds') scheduleUsage($, mergeOptions(config, {}).refreshSeconds)
 }
 
@@ -798,8 +813,9 @@ async function runHud($: EngineInterface, args: string): Promise<string> {
   const state = (word: string | undefined) =>
     word && /^(on|oui|1|true)$/i.test(word) ? true : word && /^(off|non|0|false)$/i.test(word) ? false : undefined
   if (words.length === 0) {
-    const hidden = await update($, hiddenAtom, hidden => !hidden)
-    await $.store.set(HIDDEN_KEY, hidden).catch(() => undefined)
+    const { value: was = false } = await $.state.get({ plugin: 'better-hud', key: 'hidden' } as const)
+    const hidden = !was
+    await setHidden($, hidden)
     return hidden ? 'Better HUD masqué. /hud pour le réafficher.' : 'Better HUD affiché.'
   }
   if (words.length === 1 && state(words[0]) !== undefined) {
@@ -948,7 +964,7 @@ async function followTaskTool($: EngineInterface, tool: string, input: Fields, o
 const ENDED = new Set(['completed', 'failed', 'killed'])
 const AGENT_POLL_MS = 5_000
 
-const isAgent = (item: AgentItem) => (item.kind ?? 'agent') === 'agent'
+const isAgent = (item: AgentItem) => item.kind === 'agent'
 
 const sameItems = (a: AgentItem[], b: AgentItem[]) =>
   a.length === b.length &&
@@ -964,8 +980,12 @@ async function pollAgents($: EngineInterface) {
     const present = new Set(listed.map(agent => agent.id))
     for (const agent of listed) {
       const label = oneLine(agent.description || agent.name || agent.type)
-      const since = byId.get(agent.id)?.since ?? now
-      byId.set(agent.id, { id: agent.id, label, isDone: ENDED.has(agent.status), kind: 'agent', since })
+      const was = byId.get(agent.id)
+      const isDone = ENDED.has(agent.status)
+      // Resumed after it had ended: its time, and the notice of its end, start over.
+      const isResumed = was?.isDone === true && !isDone
+      if (isResumed) seenDone.delete(agent.id)
+      byId.set(agent.id, { id: agent.id, label, isDone, kind: 'agent', since: isResumed ? now : (was?.since ?? now) })
     }
     for (const [id, item] of byId) {
       if (isAgent(item) && !item.isDone && !present.has(id)) byId.set(id, { ...item, isDone: true })
@@ -1059,6 +1079,9 @@ async function jobsEnded($: EngineInterface, ids: Iterable<string>) {
   )
 }
 
+/** Persistent monitors run for the whole session: they are no work that ends, and never show. */
+const persistent = new Set<string>()
+
 async function followJobTool($: EngineInterface, tool: string, input: Fields, output: Fields, owner?: string) {
   const text = (value: unknown) => (typeof value === 'string' ? value : '')
   if (tool === 'Bash' || tool === 'PowerShell') {
@@ -1066,8 +1089,8 @@ async function followJobTool($: EngineInterface, tool: string, input: Fields, ou
     if (id) await jobStarted($, id, shellLabel(tool, input), owner)
   } else if (tool === 'Monitor') {
     const id = text(output.taskId)
-    // A persistent monitor runs for the whole session: it is no work that ends.
-    if (id && output.persistent !== true) await jobStarted($, id, text(input.description) || 'Moniteur', owner)
+    if (id && output.persistent === true) persistent.add(id)
+    else if (id) await jobStarted($, id, text(input.description) || 'Moniteur', owner)
   } else if (tool === 'Workflow') {
     const id = text(output.taskId)
     if (id) await jobStarted($, id, text(output.workflowName) || 'Workflow', owner)
@@ -1109,7 +1132,7 @@ async function settleJobs($: EngineInterface, inFlight: readonly InFlight[], own
       return { ...item, isDone: true }
     })
     const added = jobs
-      .filter(task => !known.has(task.id))
+      .filter(task => !known.has(task.id) && !persistent.has(task.id))
       .map(
         (task): AgentItem => ({
           id: task.id,
@@ -1132,11 +1155,6 @@ let primed = false
 
 const jobAlert = (label: string, ms: number) => `Terminé : ${shorten(label)} (${minutesText(ms)})`
 
-/**
- * Every 5 s: the minute the band shows each running item's time at, and a toast for work of a
- * minute or more that has just ended. The first round only notes what had ended already, so a
- * reload raises no toast for it.
- */
 /** Each second, only while some item runs: the second the band shows running times at. */
 async function tickWork($: EngineInterface, given?: readonly AgentItem[], at?: number) {
   const items = given ?? (await $.state.get({ plugin: 'better-hud', key: 'agents' } as const)).value ?? []
@@ -1146,6 +1164,10 @@ async function tickWork($: EngineInterface, given?: readonly AgentItem[], at?: n
   await update($, tickAtom, tick => (tick === step ? tick : step))
 }
 
+/**
+ * Every 5 s: a notification for background work of a minute or more that has just ended. The
+ * first round only notes what had ended already, so a reload raises none for it.
+ */
 async function watchWork($: EngineInterface) {
   const [{ value: items = [] }, now] = await Promise.all([
     $.state.get({ plugin: 'better-hud', key: 'agents' } as const),
@@ -1158,7 +1180,7 @@ async function watchWork($: EngineInterface) {
     primed = true
     return
   }
-  const long = ended.filter(item => item.since !== undefined && now - item.since >= LONG_WORK_MS)
+  const long = ended.filter(item => item.kind !== 'run' && item.since !== undefined && now - item.since >= LONG_WORK_MS)
   if (long.length === 0) return
   const o = await currentOptions($)
   if (!o.jobAlerts || !o.showProgress) return
@@ -1398,9 +1420,9 @@ function errorFound(tool: string, text: string | undefined): Found {
   return { key: `error:${tool}`, kind: 'error', name: toolLabel(tool), detail: message || undefined }
 }
 
-async function permissionAsked($: EngineInterface, tool: string) {
+async function permissionAsked($: EngineInterface, tool: string, owner?: string) {
   const at = await $.clock.now()
-  await update($, waitingAtom, () => ({ tool: toolLabel(tool), at, fade: APPEAR_STEPS }))
+  await update($, waitingAtom, () => ({ tool: toolLabel(tool), at, fade: APPEAR_STEPS, ...(owner ? { owner } : {}) }))
   for (let step = 1; step <= APPEAR_STEPS; step++) {
     $.clock.after(step * APPEAR_STEP_MS, () =>
       void update($, waitingAtom, waiting =>
@@ -1410,10 +1432,20 @@ async function permissionAsked($: EngineInterface, tool: string) {
   }
 }
 
-/** The dialog answered: with a tool named, only when it was that tool's. */
-async function permissionDone($: EngineInterface, tool?: string) {
+/** Silences the sonar of the permission asked last, when its answer comes before the ping. */
+let hushPermission: (() => void) | undefined
+
+/**
+ * The dialog is over: with a tool named, only when it was that tool's, in that loop. No event says
+ * a person pressed Allow, so an allowed call clears the line once it has run.
+ */
+async function permissionDone($: EngineInterface, tool?: string, owner?: string) {
   const label = tool === undefined ? undefined : toolLabel(tool)
-  await update($, waitingAtom, waiting => (waiting === null || (label !== undefined && waiting.tool !== label) ? waiting : null))
+  await update($, waitingAtom, waiting => {
+    if (waiting === null || (label !== undefined && (waiting.tool !== label || waiting.owner !== owner))) return waiting
+    hushPermission?.()
+    return null
+  })
 }
 
 let lastModel: ModelInfo = {}
@@ -1513,7 +1545,7 @@ function stopTicker() {
 
 async function turnStarted($: EngineInterface) {
   const now = await $.clock.now()
-  await update($, turnAtom, turn => ({ last: turn.last, startedAt: now, elapsedMs: 0 }))
+  await update($, turnAtom, () => ({ startedAt: now, elapsedMs: 0 }))
   stopTicker()
   // Once a second, and only while the turn runs.
   ticker = $.clock.every(1000, () => {
@@ -1737,7 +1769,6 @@ const STEP_STATE = { completed: 'done', in_progress: 'active', pending: 'pending
 
 /** Tâches and Arrière-plan. Full labels list every running job; short ones name the first, cut. */
 function meters(tasks: TaskItem[], agents: AgentItem[], fullLabels: boolean): Meter[] {
-  const label = (text: string | undefined) => (text ? (fullLabels ? text : shorten(text)) : undefined)
   const list: Meter[] = []
   if (tasks.length > 0) {
     const done = tasks.filter(task => task.status === 'completed').length
@@ -1749,7 +1780,7 @@ function meters(tasks: TaskItem[], agents: AgentItem[], fullLabels: boolean): Me
       total: tasks.length,
       percent: ratio(done, tasks.length),
       running: 0,
-      detail: fullLabels ? undefined : label(active?.label),
+      detail: fullLabels || !active ? undefined : shorten(active.label),
       lines: fullLabels
         ? tasks.map(task => ({ key: task.id, mark: STEP_MARK[task.status], label: task.label, state: STEP_STATE[task.status] }))
         : undefined,
@@ -1765,8 +1796,8 @@ function meters(tasks: TaskItem[], agents: AgentItem[], fullLabels: boolean): Me
       total: agents.length,
       percent: ratio(done, agents.length),
       running: live.length,
-      detail: fullLabels ? undefined : label(live[0]?.label),
-      items: fullLabels ? undefined : live.slice(0, 1).map(item => ({ ...item, label: label(item.label) ?? '' })),
+      detail: fullLabels || !live[0] ? undefined : shorten(live[0].label),
+      items: fullLabels ? undefined : live.slice(0, 1).map(item => ({ ...item, label: shorten(item.label) })),
       lines: fullLabels
         ? live.map(item => ({ key: item.id, mark: '⟳', label: item.label, state: 'active' as const, item }))
         : undefined,
@@ -1787,6 +1818,7 @@ function limitDetail(chip: Chip): { text: string; warn?: boolean }[] {
   if (chip.resetsAt !== undefined && chip.resetsInMs !== undefined) {
     parts.push({ text: `remise à zéro ${clockText(chip.resetsAt, chip.resetsAt - chip.resetsInMs)}, dans ${minutesText(chip.resetsInMs)}` })
   }
+  if (chip.percent >= 100) return parts
   if (chip.forecastMs !== undefined) {
     parts.push({ text: `au rythme actuel, 100 % dans ${minutesText(chip.forecastMs)}, avant la remise à zéro`, warn: true })
   } else if (chip.projected !== undefined) {
@@ -1811,7 +1843,7 @@ let noticeCount = 0
 const toneOf = (text: string): Notice['tone'] =>
   /au rythme actuel/.test(text) ? 'forecast' : /remise à zéro$/.test(text) ? 'info' : 'alert'
 
-async function notice($: EngineInterface, text: string, tone: Notice['tone'] = 'info') {
+async function notice($: EngineInterface, text: string, tone: Notice['tone']) {
   const id = `notice-${++noticeCount}-${await $.clock.now()}`
   await update($, noticesAtom, list => [...list, { id, text, tone }].slice(-NOTICE_MAX))
   $.clock.after(NOTICE_MS, () => void dismissNotice($, id))
@@ -1925,13 +1957,20 @@ const WAIT_SOUND_GAP_MS = 2_000
 const WAIT_SOUND_DELAY_MS = 3_000
 let lastWaitSound = -Infinity
 
-async function waitSound($: EngineInterface, force = false) {
-  if (!force && !(await currentOptions($)).waitSound) return
-  const now = await $.clock.now()
-  if (!force && now - lastWaitSound < WAIT_SOUND_GAP_MS) return
-  lastWaitSound = now
-  if (!force) await $.clock.sleep(WAIT_SOUND_DELAY_MS)
-  await playWaitSound($).catch(() => undefined)
+/** Rings for one ask, unless the function it returns is called first: you have answered. */
+function ring($: EngineInterface): () => void {
+  let isAnswered = false
+  void (async () => {
+    if (!(await currentOptions($)).waitSound) return
+    const now = await $.clock.now()
+    if (now - lastWaitSound < WAIT_SOUND_GAP_MS) return
+    lastWaitSound = now
+    await $.clock.sleep(WAIT_SOUND_DELAY_MS)
+    if (!isAnswered) await playWaitSound($)
+  })().catch(() => undefined)
+  return () => {
+    isAnswered = true
+  }
 }
 
 /**
@@ -1955,7 +1994,7 @@ function testNotifications($: EngineInterface, o: Options) {
     [forecastAlert(o.weekLabel, { percent: 48, forecastMs: 2 * 24 * HOUR, resetsInMs: 3 * 24 * HOUR }), 'forecast'],
     [jobAlert('Lancer les tests', 12 * 60_000), 'done'],
   ]
-  void waitSound($, true)
+  void playWaitSound($).catch(() => undefined)
   samples.forEach(([text, tone], i) => {
     const show = () => void notice($, `(test) ${text}`, tone)
     if (i === 0) show()
@@ -1972,6 +2011,8 @@ export const register: Register = (on, rawOptions) => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     await update($, noticesAtom, list => (list.length === 0 ? list : []))
+    // A foreground run begun before a reload has nobody left to end it.
+    await update($, agentsAtom, items => (items.some(item => item.kind === 'run') ? items.filter(item => item.kind !== 'run') : items))
     await restoreHidden($)
     await restoreOptions($)
     await restoreHistory($)
@@ -2013,29 +2054,23 @@ export const register: Register = (on, rawOptions) => {
 
   // A dialog about to ask: the band says so until the call goes on or is refused.
   on('classic.PermissionRequest', async ($, e, next) => {
-    await permissionAsked($, e.tool_name).catch(() => undefined)
-    void waitSound($).catch(() => undefined)
-    return next(e)
+    await permissionAsked($, e.tool_name, e.agent_id).catch(() => undefined)
+    hushPermission = ring($)
+    const result = await next(e)
+    // A hook answered in your place: nothing waits for you.
+    if (result.decision) await permissionDone($, e.tool_name, e.agent_id).catch(() => undefined)
+    return result
   }).catch(($, e, next) => next(e))
 
   // A question to answer or a plan to approve: Claude goes on only once you have.
-  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
-    void waitSound($).catch(() => undefined)
-    return next(e)
-  }).catch(($, e, next) => next(e))
-  on('tool.call', { tool: 'ExitPlanMode' }, async ($, e, next) => {
-    void waitSound($).catch(() => undefined)
-    return next(e)
-  }).catch(($, e, next) => next(e))
+  on('tool.call', { tool: 'AskUserQuestion' }, ($, e, next) => next(e).finally(ring($))).catch(($, e, next) => next(e))
+  on('tool.call', { tool: 'ExitPlanMode' }, ($, e, next) => next(e).finally(ring($))).catch(($, e, next) => next(e))
 
   // A connector asking you for details.
-  on('classic.Elicitation', async ($, e, next) => {
-    void waitSound($).catch(() => undefined)
-    return next(e)
-  }).catch(($, e, next) => next(e))
+  on('classic.Elicitation', ($, e, next) => next(e).finally(ring($))).catch(($, e, next) => next(e))
 
   on('classic.PermissionDenied', async ($, e, next) => {
-    await permissionDone($, e.tool_name).catch(() => undefined)
+    await permissionDone($, e.tool_name, e.agent_id).catch(() => undefined)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -2070,7 +2105,7 @@ export const register: Register = (on, rawOptions) => {
       const refused = (result as { deny?: string }).deny !== undefined
       await runEnded($, runId, refused ? 'refused' : jobId ? { jobId } : 'done').catch(() => undefined)
     }
-    void permissionDone($, e.tool as string).catch(() => undefined)
+    void permissionDone($, e.tool as string, e.agentId).catch(() => undefined)
     const failure = result as { isError?: boolean; text?: string } | undefined
     if (failure?.isError === true && e.agentId === undefined) {
       await noteUsed($, [errorFound(e.tool as string, failure.text)]).catch(() => undefined)
@@ -2136,6 +2171,7 @@ export const register: Register = (on, rawOptions) => {
 
   // A /clear raises no session.start: the band empties here.
   on('session.end', async ($, e, next) => {
+    sessionId = undefined
     if (e.reason === 'clear') await resetBand($).catch(() => undefined)
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -2150,25 +2186,28 @@ export const register: Register = (on, rawOptions) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const [usage, isOpen, overrides, tasks, agents, used, leaving, turn, model, waiting, contextOpen, detail, hidden, config, glideState, history, tick, limitOpen] =
+    const [hidden, config, overrides] = await Promise.all([read($, hiddenAtom), read($, configAtom), read($, overridesAtom)])
+    const o = mergeOptions(config, overrides)
+    C = o.style === 'neon' ? NEON : STANDARD
+    useTheme = o.themeColors
+    // A read redraws the band at each change: the two values that change every second are read
+    // only while they show.
+    const [usage, isOpen, tasks, agents, used, leaving, turn, model, waiting, contextOpen, detail, glideState, history, tick, limitOpen] =
       await Promise.all([
         read($, usageAtom),
         read($, settingsOpenAtom),
-        read($, overridesAtom),
         read($, tasksAtom),
         read($, agentsAtom),
         read($, recentAtom),
         read($, leavingAtom),
-        read($, turnAtom),
+        !hidden && o.showTurn ? read($, turnAtom) : ({} as TurnInfo),
         read($, modelAtom),
         read($, waitingAtom),
         read($, contextOpenAtom),
         read($, contextDetailAtom),
-        read($, hiddenAtom),
-        read($, configAtom),
         read($, glideAtom),
         read($, historyAtom),
-        read($, tickAtom),
+        !hidden && o.showProgress ? read($, tickAtom) : 0,
         read($, limitOpenAtom),
       ])
     const isTerminal = e.surface === 'terminal'
@@ -2177,9 +2216,6 @@ export const register: Register = (on, rawOptions) => {
     // With the band off or empty, its notifications still show, alone.
     const alone = () => noticeBox ?? next(e)
     if (hidden) return alone()
-    const o = mergeOptions(config, overrides)
-    C = o.style === 'neon' ? NEON : STANDARD
-    useTheme = o.themeColors
     const isMinimal = o.style === 'minimal'
     // A row fades only while all its work is done: one that took new work shows in full.
     const progress = (o.showProgress ? meters(tasks, agents, o.fullLabels) : []).map(meter => ({
@@ -2208,9 +2244,9 @@ export const register: Register = (on, rawOptions) => {
     }
     const session = usage && o.showSession ? usage : undefined
     const context = session?.context
-    // Today's total, when other sessions (or this one before a /clear) add to it.
+    // Today's total, when it differs: other sessions add to it, or this one began before today.
     const daily =
-      session && o.showDaily && session.daily !== undefined && session.daily - session.cost >= 0.01 ? session.daily : undefined
+      session && o.showDaily && session.daily !== undefined && Math.abs(session.daily - session.cost) >= 0.01 ? session.daily : undefined
     const sessionTitle = context ? `${o.sessionLabel} ${contextOpen ? '▾' : '▸'}` : o.sessionLabel
     // Where it compacts, as a share of the window: a mark on the context bar.
     const compactShare =
@@ -2362,7 +2398,6 @@ export const register: Register = (on, rawOptions) => {
         {sessionTitle}
       </Text>
     )
-    const hasUsageRow = session !== undefined || chips.length > 0
     const separator = (i: number) => (
       <Text key={`zone-${i}`} dimColor>
         │
@@ -2383,7 +2418,7 @@ export const register: Register = (on, rawOptions) => {
         <Text bold={askFade === 0} color={tone(askFade)} dimColor={faint(askFade)}>
           {ask.tool}
         </Text>
-        <Text dimColor> · réponds à la fenêtre de dialogue</Text>
+        <Text dimColor> · réponds si la fenêtre est encore ouverte</Text>
       </Text>
     )
 
@@ -2454,7 +2489,7 @@ export const register: Register = (on, rawOptions) => {
               {row}
             </Text>
           ))}
-          {(context.percent ?? 0) >= 70 && <Text color={ink(C.warn)}> · /compact conseillé</Text>}
+          {context.percent >= 70 && <Text color={ink(C.warn)}> · /compact conseillé</Text>}
         </Text>
       ) : undefined
 
@@ -2479,28 +2514,28 @@ export const register: Register = (on, rawOptions) => {
     )
 
     /** The running items of Arrière-plan: a press on a subagent opens it, ■ stops any of them. */
-    const itemControls = (meter: Meter & { fade: number }) =>
+    const itemControls = (meter: Meter) =>
       (meter.items ?? []).flatMap(item => [
-        <Text key={`sep-${item.id}`} dimColor color={tone(meter.fade)}>
+        <Text key={`sep-${item.id}`} dimColor>
           {' · '}
         </Text>,
-        ...itemParts(item, meter.fade),
+        ...itemParts(item),
       ])
 
-    /** How long a running item has run, once a minute has gone. */
+    /** How long a running item has run, once a second has gone. */
     const ranFor = (item: AgentItem) => {
-      if (item.isDone || item.since === undefined || tick - item.since < TICK_MS) return undefined
+      if (item.since === undefined || tick - item.since < TICK_MS) return undefined
       const ms = tick - item.since
       return ms < 60_000 ? `${Math.floor(ms / 1000)}s` : minutesText(ms)
     }
     /** An item's name, a press opening a subagent, its time, then its ■; a foreground run has no ■. */
-    function itemParts(item: AgentItem, fade: number) {
+    function itemParts(item: AgentItem) {
       const time = ranFor(item)
       return [
         isAgent(item) ? (
           <Button key={`open-${item.id}`} label={item.label} plain dimColor onPress={() => openItem($, item)} />
         ) : (
-          <Text key={`open-${item.id}`} dimColor color={tone(fade)} wrap="wrap">
+          <Text key={`open-${item.id}`} dimColor wrap="wrap">
             {item.label}
           </Text>
         ),
@@ -2513,7 +2548,7 @@ export const register: Register = (on, rawOptions) => {
         // How long it has run, right of its ■.
         ...(time
           ? [
-              <Text key={`time-${item.id}`} dimColor color={tone(fade, 'subtle')}>
+              <Text key={`time-${item.id}`} dimColor color="subtle">
                 {' '}
                 {time}
               </Text>,
@@ -2533,7 +2568,7 @@ export const register: Register = (on, rawOptions) => {
           </Box>
           {line.item ? (
             <Box flexDirection="row" flexShrink={1} flexWrap="wrap">
-              {itemParts(line.item, meter.fade)}
+              {itemParts(line.item)}
             </Box>
           ) : (
             <Box flexShrink={1}>
@@ -2705,44 +2740,42 @@ export const register: Register = (on, rawOptions) => {
           </Box>,
         ]
       : []
-    const limitZone = hasUsageRow
-      ? chips.map(chip => {
-          const alert = alertColor(chip.percent)
-          return (
-            <Box key={chip.key} flexDirection="row" alignItems="center" gap={1} {...framed(alert)}>
-              {chipLabel(chip, !(isMinimal && alert))}
-              {o.showBars && (
-                <Svg
-                  source={barImage(chip.percent, chip.color, chipBar, { gradient, marker: elapsed(chip) })}
-                  alt={`${chip.label} ${Math.round(chip.percent)}%`}
-                  width={chipBar}
-                  height={BAR_HEIGHT}
-                />
-              )}
-              <Text bold color={ink(alert)}>{Math.round(chip.percent)}%</Text>
-              {o.showPace && chip.pace !== undefined && (
-                <Text bold color={ink(paceColor(chip.pace))}>
-                  {signed(chip.pace)}
-                </Text>
-              )}
-              {o.showReset && chip.resetsInMs !== undefined && <Text dimColor>{resetText(chip.resetsInMs)}</Text>}
-              {curve && chip.key === 'five-hour' && (
-                <Svg
-                  source={sparkImage(curve, chip.color, now)}
-                  alt={`${chip.label} sur 5 heures`}
-                  width={SPARK_WIDTH}
-                  height={SPARK_HEIGHT}
-                />
-              )}
-              {forecastShown(chip) && (
-                <Text bold color={ink(C.high)}>
-                  {forecastText(chip)}
-                </Text>
-              )}
-            </Box>
-          )
-        })
-      : []
+    const limitZone = chips.map(chip => {
+      const alert = alertColor(chip.percent)
+      return (
+        <Box key={chip.key} flexDirection="row" alignItems="center" gap={1} {...framed(alert)}>
+          {chipLabel(chip, !(isMinimal && alert))}
+          {o.showBars && (
+            <Svg
+              source={barImage(chip.percent, chip.color, chipBar, { gradient, marker: elapsed(chip) })}
+              alt={`${chip.label} ${Math.round(chip.percent)}%`}
+              width={chipBar}
+              height={BAR_HEIGHT}
+            />
+          )}
+          <Text bold color={ink(alert)}>{Math.round(chip.percent)}%</Text>
+          {o.showPace && chip.pace !== undefined && (
+            <Text bold color={ink(paceColor(chip.pace))}>
+              {signed(chip.pace)}
+            </Text>
+          )}
+          {o.showReset && chip.resetsInMs !== undefined && <Text dimColor>{resetText(chip.resetsInMs)}</Text>}
+          {curve && chip.key === 'five-hour' && (
+            <Svg
+              source={sparkImage(curve, chip.color, now)}
+              alt={`${chip.label} sur 5 heures`}
+              width={SPARK_WIDTH}
+              height={SPARK_HEIGHT}
+            />
+          )}
+          {forecastShown(chip) && (
+            <Text bold color={ink(C.high)}>
+              {forecastText(chip)}
+            </Text>
+          )}
+        </Box>
+      )
+    })
     const turnZone = [
       ...(modelLine
         ? [

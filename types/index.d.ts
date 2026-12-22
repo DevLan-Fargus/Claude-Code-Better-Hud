@@ -42,7 +42,7 @@ export type Overrides = Record<string, boolean | string>
 export type ModelInfo = { model?: string; effort?: string }
 
 /** A permission dialog waiting for the person's answer. */
-export type Waiting = { tool: string; at: number; fade?: number }
+export type Waiting = { tool: string; at: number; fade?: number; owner?: string }
 
 /** The context window by category, as /context breaks it down. */
 export type ContextDetail = {
@@ -74,11 +74,11 @@ export type Recent = {
   at: number
   /** When it first showed, for its fade-in; a new use leaves it as it was. */
   since?: number
-  /** 0 while fresh; 1, 2 over its last steps as it fades out. */
+  /** 0 while fresh; 1 to 5 over its last steps as it fades out. */
   fade?: number
 }
 
-/** How far each progress row has faded on its way out: 0 shown in full, then 1, 2. */
+/** How far each progress row has faded on its way out: 0 shown in full, then 1 to 5. */
 export type Leaving = { tasks: number; agents: number }
 
 /** One item of the session's task list: TodoWrite, TaskCreate/TaskUpdate or the desktop app's plan. */
@@ -90,15 +90,14 @@ export type TaskItem = {
 }
 
 /**
- * One piece of background work: a subagent or teammate seen in $.agent.list() (`kind` absent
- * or `agent`), a background shell, monitor or workflow (`job`), or a command run in the foreground
+ * One piece of background work: a subagent or teammate seen in $.agent.list() (`agent`), a background shell, monitor or workflow (`job`), or a command run in the foreground
  * by the main loop or a subagent (`run`); kept once it has ended.
  */
 export type AgentItem = {
   id: string
   label: string
   isDone: boolean
-  kind?: 'agent' | 'job' | 'run'
+  kind: 'agent' | 'job' | 'run'
   /** The subagent whose call started a job or a run; absent on the main loop. */
   owner?: string
   /** When the band first saw it run (ms since the epoch). */
