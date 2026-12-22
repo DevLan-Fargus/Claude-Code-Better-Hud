@@ -26,6 +26,8 @@ export type Usage = {
 /** The band's look: framed chips, text alone, or vivid colors. */
 export type Style = 'standard' | 'minimal' | 'neon'
 
+export type Language = 'auto' | 'en' | 'fr'
+
 /** The share a progress bar shows while it glides to its new value. */
 export type Glide = { tasks?: number; agents?: number }
 

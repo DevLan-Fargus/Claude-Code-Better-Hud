@@ -1,14 +1,14 @@
 /**
  * Better HUD: a band above the prompt.
  *
- *   Chargés       for 15 s: a skill, plugin agent or connector just used, or tools just loaded
- *   Tâches        the session's task list, % done and the step under way
- *   Arrière-plan  subagents, background shells, monitors and workflows, % done and what still runs
+ *   In use       for 15 s: a skill, plugin agent or connector just used, or tools just loaded
+ *   Tasks        the session's task list, % done and the step under way
+ *   Background  subagents, background shells, monitors and workflows, % done and what still runs
  *   S · 5h · Week session cost (and today's) and context, then the 5-hour and weekly limits with
  *                 pace and reset, a gateway's spend limit, the model and effort, and ⏱ the running
  *                 turn's time, or the last turn's time, tokens and cache share
  *
- * A permission dialog waiting shows on top; a tool that fails shows for 15 s on the Chargés line.
+ * A permission dialog waiting shows on top; a tool that fails shows for 15 s on the In use line.
  * S opens the context window by category. A running background item opens or stops on a press.
  * A notification warns when a limit passes 80 % and 90 %, and when it resets. /hud hides the band or
  * flips an option.
@@ -23,6 +23,7 @@ import type {
   AgentItem,
   ConfigValues,
   ContextDetail,
+  Language,
   Leaving,
   Limit,
   Glide,
@@ -42,12 +43,35 @@ import type {
 
 const PLUGIN = 'better-hud'
 
-/** Standard: framed chips; Minimal: text alone, no frames; Néon: vivid colors and colored frames. */
+/** Standard: framed chips; Minimal: text alone, no frames; Neon: vivid colors and colored frames. */
 const STYLES = ['standard', 'minimal', 'neon'] as Style[]
-const STYLE_LABEL: Record<Style, string> = { standard: 'Standard', minimal: 'Minimal', neon: 'Néon' }
 
-/** The ⚙ panel's rows, in order; Avancé is left to /config. */
-const GROUPS = ['Limites', 'Détails', 'Session', 'Activité', 'Apparence', 'Avancé'] as const
+/** Auto follows the system's language: French where it is French, English anywhere else. */
+const LANGUAGES = ['auto', 'en', 'fr'] as Language[]
+
+let isFrench = false
+
+/** The band speaks the language in force: each text is written here in both. */
+const say = (english: string, french: string) => (isFrench ? french : english)
+
+/** Before a value: `5h: 82%` in English, `5h : 82 %` in French. */
+const colon = () => say(':', ' :')
+const percentText = (percent: number) => `${Math.round(percent)}${say('%', ' %')}`
+
+function speak(language: Language) {
+  isFrench = language === 'auto' ? /^fr\b/i.test(Intl.DateTimeFormat().resolvedOptions().locale) : language === 'fr'
+}
+
+/** The ⚙ panel's rows, in order; Advanced is left to /config. */
+const GROUPS = ['Limits', 'Details', 'Session', 'Activity', 'Appearance', 'Advanced'] as const
+const GROUP_FR: Record<Group, string> = {
+  Limits: 'Limites',
+  Details: 'Détails',
+  Session: 'Session',
+  Activity: 'Activité',
+  Appearance: 'Apparence',
+  Advanced: 'Avancé',
+}
 type Group = (typeof GROUPS)[number]
 
 /**
@@ -56,34 +80,36 @@ type Group = (typeof GROUPS)[number]
  * /hud still knows. The manifest's userConfig lists the same keys, defaults and order.
  */
 export const OPTIONS = [
-  { key: 'showFiveHour', label: '5h', group: 'Limites', value: true },
-  { key: 'showWeek', label: 'Semaine', group: 'Limites', value: true, aliases: ['week'] },
-  { key: 'showSpend', label: 'Plafond', group: 'Limites', value: true },
-  { key: 'limitAlerts', label: 'Alertes', group: 'Limites', value: true },
-  { key: 'showBars', label: 'Barres', group: 'Détails', value: true, needs: ['showFiveHour', 'showWeek', 'showSpend'] },
-  { key: 'showPace', label: 'Rythme', group: 'Détails', value: false, needs: ['showFiveHour', 'showWeek'], aliases: ['pace'] },
-  { key: 'showReset', label: 'Remise à zéro', group: 'Détails', value: true, needs: ['showFiveHour', 'showWeek', 'showSpend'], aliases: ['reset'] },
-  { key: 'showSparkline', label: 'Courbe', group: 'Détails', value: false, needs: ['showFiveHour'] },
-  { key: 'showForecast', label: 'Prévision', group: 'Détails', value: true, needs: ['showFiveHour', 'showWeek'] },
-  { key: 'showSession', label: 'Coût', group: 'Session', value: false, aliases: ['session'] },
-  { key: 'showDaily', label: 'Jour', group: 'Session', value: false, needs: ['showSession'] },
-  { key: 'showModel', label: 'Modèle', group: 'Session', value: false },
-  { key: 'showTurn', label: 'Chrono', group: 'Session', value: false },
-  { key: 'showProgress', label: 'Tâches', group: 'Activité', value: true },
-  { key: 'fullLabels', label: 'Texte entier', group: 'Activité', value: true, needs: ['showProgress'] },
-  { key: 'showLoaded', label: 'Chargés', group: 'Activité', value: true },
-  { key: 'showIssues', label: 'Erreurs', group: 'Activité', value: true },
-  { key: 'jobAlerts', label: 'Fin des travaux', group: 'Activité', value: true, needs: ['showProgress'] },
-  { key: 'style', label: 'Style', group: 'Apparence', value: 'standard' },
-  { key: 'themeColors', label: 'Couleurs du thème', group: 'Apparence', value: true },
-  { key: 'waitSound', label: 'Son d’attente', group: 'Apparence', value: true, aliases: ['son'] },
-  { key: 'sessionLabel', label: 'Libellé du coût', group: 'Avancé', value: 'S' },
-  { key: 'fiveHourLabel', label: 'Libellé 5h', group: 'Avancé', value: '5h' },
-  { key: 'weekLabel', label: 'Libellé semaine', group: 'Avancé', value: 'Semaine' },
-  { key: 'refreshSeconds', label: 'Actualisation (secondes)', group: 'Avancé', value: 30 },
+  { key: 'showFiveHour', label: '5h', fr: '5h', group: 'Limits', value: true },
+  { key: 'showWeek', label: 'Week', fr: 'Semaine', group: 'Limits', value: true },
+  { key: 'showSpend', label: 'Spend cap', fr: 'Plafond', group: 'Limits', value: true },
+  { key: 'limitAlerts', label: 'Alerts', fr: 'Alertes', group: 'Limits', value: true },
+  { key: 'showBars', label: 'Bars', fr: 'Barres', group: 'Details', value: true, needs: ['showFiveHour', 'showWeek', 'showSpend'] },
+  { key: 'showPace', label: 'Pace', fr: 'Rythme', group: 'Details', value: false, needs: ['showFiveHour', 'showWeek'] },
+  { key: 'showReset', label: 'Reset', fr: 'Remise à zéro', group: 'Details', value: true, needs: ['showFiveHour', 'showWeek', 'showSpend'] },
+  { key: 'showSparkline', label: 'Curve', fr: 'Courbe', group: 'Details', value: false, needs: ['showFiveHour'] },
+  { key: 'showForecast', label: 'Forecast', fr: 'Prévision', group: 'Details', value: true, needs: ['showFiveHour', 'showWeek'] },
+  { key: 'showSession', label: 'Cost', fr: 'Coût', group: 'Session', value: false, aliases: ['session'] },
+  { key: 'showDaily', label: 'Today', fr: 'Jour', group: 'Session', value: false, needs: ['showSession'] },
+  { key: 'showModel', label: 'Model', fr: 'Modèle', group: 'Session', value: false },
+  { key: 'showTurn', label: 'Timer', fr: 'Chrono', group: 'Session', value: false },
+  { key: 'showProgress', label: 'Tasks', fr: 'Tâches', group: 'Activity', value: true },
+  { key: 'fullLabels', label: 'Full text', fr: 'Texte entier', group: 'Activity', value: true, needs: ['showProgress'] },
+  { key: 'showLoaded', label: 'In use', fr: 'Chargés', group: 'Activity', value: true },
+  { key: 'showIssues', label: 'Errors', fr: 'Erreurs', group: 'Activity', value: true },
+  { key: 'jobAlerts', label: 'Job done', fr: 'Fin des travaux', group: 'Activity', value: true, needs: ['showProgress'] },
+  { key: 'style', label: 'Style', fr: 'Style', group: 'Appearance', value: 'standard' },
+  { key: 'themeColors', label: 'Theme colors', fr: 'Couleurs du thème', group: 'Appearance', value: true },
+  { key: 'waitSound', label: 'Waiting sound', fr: 'Son d’attente', group: 'Appearance', value: true, aliases: ['son', 'sound'] },
+  { key: 'language', label: 'Language', fr: 'Langue', group: 'Appearance', value: 'auto', aliases: ['lang'] },
+  { key: 'sessionLabel', label: 'Cost label', fr: 'Libellé du coût', group: 'Advanced', value: 'S' },
+  { key: 'fiveHourLabel', label: '5h label', fr: 'Libellé 5h', group: 'Advanced', value: '5h' },
+  { key: 'weekLabel', label: 'Week label', fr: 'Libellé semaine', group: 'Advanced', value: '' },
+  { key: 'refreshSeconds', label: 'Refresh (seconds)', fr: 'Actualisation (secondes)', group: 'Advanced', value: 30 },
 ] as const satisfies ReadonlyArray<{
   key: string
   label: string
+  fr: string
   group: Group
   value: boolean | string | number
   needs?: readonly string[]
@@ -94,15 +120,27 @@ type Option = (typeof OPTIONS)[number]
 type OptionKey = Option['key']
 type Widen<T> = T extends boolean ? boolean : T extends number ? number : string
 
-type Options = { [O in Option as O['key']]: O['key'] extends 'style' ? Style : Widen<O['value']> }
+type Options = { [O in Option as O['key']]: O['key'] extends 'style' ? Style : O['key'] extends 'language' ? Language : Widen<O['value']> }
 
 /** The boolean options of the ⚙ panel, which a press or `/hud <option> on|off` flips. */
 type SwitchOption = Extract<Option, { value: boolean }>
 type Choice = Partial<Record<OptionKey, boolean | string>>
 
 const DEFAULTS = Object.fromEntries(OPTIONS.map(option => [option.key, option.value])) as Options
-const PANEL_KEYS = OPTIONS.filter(option => option.group !== 'Avancé').map(option => option.key) as OptionKey[]
+const PANEL_KEYS = OPTIONS.filter(option => option.group !== 'Advanced').map(option => option.key) as OptionKey[]
 const isSwitch = (option: Option): option is SwitchOption => typeof option.value === 'boolean'
+
+const optionName = (option: Option) => say(option.label, option.fr)
+const groupName = (group: Group) => say(group, GROUP_FR[group])
+const styleName = (style: Style) => ({ standard: 'Standard', minimal: 'Minimal', neon: say('Neon', 'Néon') })[style]
+const languageName = (language: Language) => ({ auto: 'Auto', en: 'English', fr: 'Français' })[language]
+
+/** A choice of the panel, not a switch, with its value: `Style: Standard`. */
+const choiceText = (option: Option, o: Options) =>
+  `${optionName(option)}${colon()} ${option.key === 'language' ? languageName(o.language) : styleName(o.style)}`
+
+/** The weekly limit's name on its chip: the /config one, else the language's own. */
+const weekName = (o: Options) => o.weekLabel || say('Week', 'Semaine')
 
 /** An option the band ignores just now: none of the options it needs is on. */
 const idle = (option: Option, o: Options) =>
@@ -122,6 +160,7 @@ function readOptions(raw: unknown): Options {
   const result = options as Options
   result.refreshSeconds = Math.min(3600, Math.max(5, result.refreshSeconds))
   if (!STYLES.includes(result.style)) result.style = DEFAULTS.style
+  if (!LANGUAGES.includes(result.language)) result.language = DEFAULTS.language
   return result
 }
 
@@ -281,16 +320,17 @@ function minutesText(ms: number) {
   const minutes = Math.max(0, Math.floor(ms / 60_000))
   if (minutes < 60) return `${minutes}m`
   const hours = Math.floor(minutes / 60)
-  return hours < 24 ? `${hours}h${two(minutes % 60)}` : `${Math.floor(hours / 24)}j`
+  return hours < 24 ? `${hours}h${two(minutes % 60)}` : `${Math.floor(hours / 24)}${say('d', 'j')}`
 }
 
-const DAY_NAMES = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.']
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const DAY_NAMES_FR = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.']
 
 /** A clock time: 18:40 today, mar. 14:00 another day. */
 function clockText(at: number, now: number) {
   const date = new Date(at)
   const time = `${two(date.getHours())}:${two(date.getMinutes())}`
-  return dayOf(at) === dayOf(now) ? time : `${DAY_NAMES[date.getDay()]} ${time}`
+  return dayOf(at) === dayOf(now) ? time : `${(isFrench ? DAY_NAMES_FR : DAY_NAMES)[date.getDay()]} ${time}`
 }
 
 /** The single largest unit: 45m, 13h, 6j. */
@@ -298,7 +338,7 @@ function untilReset(ms: number) {
   const minutes = Math.max(0, Math.floor(ms / 60_000))
   if (minutes < 60) return `${minutes}m`
   const hours = Math.floor(minutes / 60)
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}j`
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}${say('d', 'j')}`
 }
 
 function kilo(n: number) {
@@ -477,15 +517,21 @@ async function currentOptions($: EngineInterface): Promise<Options> {
     $.state.get({ plugin: 'better-hud', key: 'config' } as const).catch(() => none),
     $.state.get({ plugin: 'better-hud', key: 'overrides' } as const).catch(() => none),
   ])
-  return mergeOptions(config, overrides)
+  const o = mergeOptions(config, overrides)
+  speak(o.language)
+  return o
 }
 
 const ALERT_AT = [80, 90]
 const FORECAST_ALERT = 25 // %: a forecast below says little yet
 
 const forecastAlert = (label: string, limit: Limit) =>
-  `${label} : au rythme actuel, 100 % dans ${minutesText(limit.forecastMs ?? 0)}` +
-  (limit.resetsInMs !== undefined ? `, avant la remise à zéro (dans ${untilReset(limit.resetsInMs)})` : '')
+  `${label}${colon()} ${say('at this pace,', 'au rythme actuel,')} ${percentText(100)} ${say('in', 'dans')} ${minutesText(limit.forecastMs ?? 0)}` +
+  (limit.resetsInMs !== undefined ? `${say(', before the reset (in', ', avant la remise à zéro (dans')} ${untilReset(limit.resetsInMs)})` : '')
+
+const usedAlert = (label: string, percent: number, resetsInMs?: number) =>
+  `${label}${colon()} ${percentText(percent)} ${say('used', 'utilisé')}` +
+  (resetsInMs !== undefined ? `${say(', resets in', ', remise à zéro dans')} ${untilReset(resetsInMs)}` : '')
 
 /** By limit, the reset time of the window whose forecast was announced: once per window. */
 const forecastSaid = new Map<string, number>()
@@ -498,31 +544,30 @@ function isNewForecast(label: string, limit: Limit) {
 }
 
 /** What changed between two readings that is worth a notification: a threshold passed, a reset, a forecast. */
-function limitAlerts(before: Usage | null, after: Usage, o: Options): string[] {
+function limitAlerts(before: Usage | null, after: Usage, o: Options): Pick<Notice, 'text' | 'tone'>[] {
   if (!before) return []
-  const alerts: string[] = []
+  const alerts: Pick<Notice, 'text' | 'tone'>[] = []
   const check = (label: string, was?: Limit, now?: Limit) => {
     if (!was || !now) return
     const passed = ALERT_AT.filter(at => was.percent < at && now.percent >= at).pop()
     if (passed !== undefined) {
-      const reset = now.resetsInMs !== undefined ? `, remise à zéro dans ${untilReset(now.resetsInMs)}` : ''
-      alerts.push(`${label} : ${Math.round(now.percent)} % utilisé${reset}`)
+      alerts.push({ text: usedAlert(label, now.percent, now.resetsInMs), tone: 'alert' })
     } else if (was.percent >= 50 && now.percent <= was.percent - 30) {
-      alerts.push(`${label} : limite remise à zéro`)
+      alerts.push({ text: `${label}${colon()} ${say('limit reset', 'limite remise à zéro')}`, tone: 'info' })
     } else if (o.showForecast && was.forecastMs === undefined && now.forecastMs !== undefined && now.percent >= FORECAST_ALERT && now.percent < 100 && isNewForecast(label, now)) {
-      alerts.push(forecastAlert(label, now))
+      alerts.push({ text: forecastAlert(label, now), tone: 'forecast' })
     }
   }
   check(o.fiveHourLabel, before.session, after.session)
-  check(o.weekLabel, before.week, after.week)
-  check('Plafond', before.spend, after.spend)
+  check(weekName(o), before.week, after.week)
+  check(say('Spend cap', 'Plafond'), before.spend, after.spend)
   return alerts
 }
 
 async function alertLimits($: EngineInterface, before: Usage | null, after: Usage) {
   const o = await currentOptions($)
   if (!o.limitAlerts) return
-  for (const text of limitAlerts(before, after, o)) await notice($, text, toneOf(text))
+  for (const { text, tone } of limitAlerts(before, after, o)) await notice($, text, tone)
 }
 
 let reading: Promise<void> | undefined
@@ -675,8 +720,8 @@ function detailParts(detail: ContextDetail) {
     .map(row => `${row.name} ${kilo(row.tokens)}${share(row.tokens)}`)
   const free = detail.rows.find(row => row.kind === 'free')
   const rest = [
-    ...(free ? [`libre ${kilo(free.tokens)}`] : []),
-    ...(detail.compactAt ? [`compactage à ${kilo(detail.compactAt)}`] : []),
+    ...(free ? [`${say('free', 'libre')} ${kilo(free.tokens)}`] : []),
+    ...(detail.compactAt ? [`${say('compacts at', 'compactage à')} ${kilo(detail.compactAt)}`] : []),
   ]
   return { used, rest }
 }
@@ -704,12 +749,13 @@ async function setOptions($: EngineInterface, changes: Choice) {
     () => true,
     () => false,
   )
-  if (!saved && !allWritten) await $.ui.toast('Better HUD : réglage non enregistré')
+  if (!saved && !allWritten) await $.ui.toast(say('Better HUD: setting not saved', 'Better HUD : réglage non enregistré'))
 }
 
-const nextStyle = (style: Style) => STYLES[(STYLES.indexOf(style) + 1) % STYLES.length]!
+/** The value after this one, the first after the last. */
+const nextOf = <T,>(values: readonly T[], value: T) => values[(values.indexOf(value) + 1) % values.length]!
 
-/** Every option of the ⚙ panel back to its default; Avancé keeps what /config holds. */
+/** Every option of the ⚙ panel back to its default; Advanced keeps what /config holds. */
 const resetOptions = ($: EngineInterface) =>
   setOptions($, Object.fromEntries(PANEL_KEYS.map(key => [key, DEFAULTS[key]])) as Choice)
 
@@ -774,34 +820,48 @@ const plain = (text: string) =>
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
 
-const HUD_HELP = [
-  '/hud            affiche ou masque le bandeau',
-  '/hud on | off   l’affiche ou le masque',
-  '/hud <option> on | off   par exemple /hud chrono off',
-  '/hud style [standard|minimal|neon]   change de style',
-  '/hud list       l’état de chaque option, par groupe',
-  '/hud défaut     remet chaque option à sa valeur par défaut',
-].join('\n')
+const hudHelp = () =>
+  (isFrench
+    ? [
+        '/hud            affiche ou masque le bandeau',
+        '/hud on | off   l’affiche ou le masque',
+        '/hud <option> on | off   par exemple /hud chrono off',
+        '/hud style [standard|minimal|neon]   change de style',
+        '/hud langue [auto|en|fr]   change de langue',
+        '/hud list       l’état de chaque option, par groupe',
+        '/hud défaut     remet chaque option à sa valeur par défaut',
+      ]
+    : [
+        '/hud            shows or hides the band',
+        '/hud on | off   shows it or hides it',
+        '/hud <option> on | off   for example /hud timer off',
+        '/hud style [standard|minimal|neon]   changes the style',
+        '/hud language [auto|en|fr]   changes the language',
+        '/hud list       the state of each option, by group',
+        '/hud default    puts each option back to its default',
+      ]
+  ).join('\n')
 
 /** The ⚙ panel as text: one line per group, an option with no effect just now marked so. */
 function describeOptions(o: Options): string {
-  return GROUPS.filter(group => group !== 'Avancé')
+  return GROUPS.filter(group => group !== 'Advanced')
     .map(group => {
       const items = OPTIONS.filter(option => option.group === group).map(option =>
         isSwitch(option)
-          ? `${o[option.key] ? '✓' : '·'} ${option.label}${idle(option, o) ? ' (sans effet)' : ''}`
-          : `${option.label} : ${STYLE_LABEL[o.style]}`,
+          ? `${o[option.key] ? '✓' : '·'} ${optionName(option)}${idle(option, o) ? say(' (no effect)', ' (sans effet)') : ''}`
+          : choiceText(option, o),
       )
-      return `${group} : ${items.join(' · ')}`
+      return `${groupName(group)}${colon()} ${items.join(' · ')}`
     })
     .join('\n')
 }
 
-/** A switch by its name, its key or an older name: `semaine`, `showWeek`, `week`. */
+/** A switch by its name in either language, its key or an alias: `week`, `semaine`, `showWeek`. */
 function findSwitch(name: string) {
   return OPTIONS.filter(isSwitch).find(
     option =>
       plain(option.label) === name ||
+      plain(option.fr) === name ||
       plain(option.key) === name ||
       ('aliases' in option && (option.aliases as readonly string[]).includes(name)),
   )
@@ -810,40 +870,48 @@ function findSwitch(name: string) {
 /** `/hud`, `/hud on|off`, `/hud <option> on|off`, `/hud style`, `/hud list`, `/hud défaut`. */
 async function runHud($: EngineInterface, args: string): Promise<string> {
   const words = args.trim().split(/\s+/).filter(Boolean)
+  const o = await currentOptions($)
   const state = (word: string | undefined) =>
     word && /^(on|oui|1|true)$/i.test(word) ? true : word && /^(off|non|0|false)$/i.test(word) ? false : undefined
   if (words.length === 0) {
     const { value: was = false } = await $.state.get({ plugin: 'better-hud', key: 'hidden' } as const)
     const hidden = !was
     await setHidden($, hidden)
-    return hidden ? 'Better HUD masqué. /hud pour le réafficher.' : 'Better HUD affiché.'
+    return hidden ? say('Better HUD hidden. /hud shows it again.', 'Better HUD masqué. /hud pour le réafficher.') : say('Better HUD shown.', 'Better HUD affiché.')
   }
   if (words.length === 1 && state(words[0]) !== undefined) {
     const shown = state(words[0])!
     await setHidden($, !shown)
-    return shown ? 'Better HUD affiché.' : 'Better HUD masqué. /hud on pour le réafficher.'
+    return shown ? say('Better HUD shown.', 'Better HUD affiché.') : say('Better HUD hidden. /hud on shows it again.', 'Better HUD masqué. /hud on pour le réafficher.')
   }
   if (words.length === 1 && /^(list|liste|status|etat)$/.test(plain(words[0]!))) {
-    return describeOptions(await currentOptions($))
+    return describeOptions(o)
   }
   if (words.length === 1 && /^(defaut|defauts|default|defaults)$/.test(plain(words[0]!))) {
     await resetOptions($)
-    return `Options remises par défaut.\n${describeOptions(await currentOptions($))}`
+    const now = await currentOptions($)
+    return `${say('Options back to their defaults.', 'Options remises par défaut.')}\n${describeOptions(now)}`
   }
-  const o = await currentOptions($)
+  if (/^(language|langue|lang)$/.test(plain(words[0]!))) {
+    const wanted = words[1] ? LANGUAGES.find(language => plain(languageName(language)) === plain(words[1]!) || language === plain(words[1]!)) : nextOf(LANGUAGES, o.language)
+    if (!wanted) return `${say('Unknown language:', 'Langue inconnue :')} ${words[1]}. auto, en, fr`
+    await setOptions($, { language: wanted })
+    speak(wanted)
+    return `${say('Language:', 'Langue :')} ${languageName(wanted)}`
+  }
   if (plain(words[0]!) === 'style') {
-    const wanted = words[1] ? STYLES.find(style => plain(STYLE_LABEL[style]) === plain(words[1]!) || style === plain(words[1]!)) : nextStyle(o.style)
-    if (!wanted) return `Style inconnu : ${words[1]}. Styles : ${STYLES.map(style => STYLE_LABEL[style]).join(', ')}`
+    const wanted = words[1] ? STYLES.find(style => plain(styleName(style)) === plain(words[1]!) || style === plain(words[1]!)) : nextOf(STYLES, o.style)
+    if (!wanted) return `${say('Unknown style:', 'Style inconnu :')} ${words[1]}. ${STYLES.map(styleName).join(', ')}`
     await setOptions($, { style: wanted })
-    return `Style : ${STYLE_LABEL[wanted]}`
+    return `Style${colon()} ${styleName(wanted)}`
   }
   const value = state(words[words.length - 1])
   const name = plain(words.slice(0, value === undefined ? undefined : -1).join(' '))
   const found = findSwitch(name)
-  if (!found) return `Option inconnue : ${name || args.trim()}\n${HUD_HELP}`
+  if (!found) return `${say('Unknown option:', 'Option inconnue :')} ${name || args.trim()}\n${hudHelp()}`
   const next = value ?? !o[found.key]
   await setOptions($, { [found.key]: next })
-  return `${found.label} : ${next ? 'affiché' : 'masqué'}`
+  return `${optionName(found)}${colon()} ${next ? say('shown', 'affiché') : say('hidden', 'masqué')}`
 }
 
 // ── Task list ─────────────────────────────────────────────────────────────────────────────────
@@ -1016,8 +1084,8 @@ async function pollIfNeeded($: EngineInterface) {
 
 /** A press on a running item: a subagent's transcript comes into view. */
 async function openItem($: EngineInterface, item: AgentItem) {
-  const { deny } = await $.ui.view({ agentId: item.id }).catch(() => ({ deny: 'indisponible' }))
-  if (deny) $.ui.toast(`Better HUD · impossible d’ouvrir « ${shorten(item.label)} » : ${deny}`, { timeoutMs: 6000 })
+  const { deny } = await $.ui.view({ agentId: item.id }).catch(() => ({ deny: say('unavailable', 'indisponible') }))
+  if (deny) $.ui.toast(`Better HUD · ${say(`cannot open “${shorten(item.label)}”:`, `impossible d’ouvrir « ${shorten(item.label)} » :`)} ${deny}`, { timeoutMs: 6000 })
 }
 
 /** A press on ■: the item is stopped as TaskStop stops it, its permission asked as usual. */
@@ -1025,9 +1093,9 @@ async function stopItem($: EngineInterface, item: AgentItem) {
   const result = await $.tool
     .call({ tool: 'TaskStop', task_id: item.id } as never)
     .catch((error: unknown) => ({ deny: String(error) }))
-  const refused = (result as { deny?: string }).deny ?? ((result as { isError?: boolean }).isError ? 'refusé' : undefined)
+  const refused = (result as { deny?: string }).deny ?? ((result as { isError?: boolean }).isError ? say('refused', 'refusé') : undefined)
   if (refused) {
-    $.ui.toast(`Better HUD · « ${shorten(item.label)} » n’a pas pu être arrêté : ${refused}`, { timeoutMs: 6000 })
+    $.ui.toast(`Better HUD · ${say(`“${shorten(item.label)}” could not be stopped:`, `« ${shorten(item.label)} » n’a pas pu être arrêté :`)} ${refused}`, { timeoutMs: 6000 })
     return
   }
   await jobsEnded($, [item.id])
@@ -1090,7 +1158,7 @@ async function followJobTool($: EngineInterface, tool: string, input: Fields, ou
   } else if (tool === 'Monitor') {
     const id = text(output.taskId)
     if (id && output.persistent === true) persistent.add(id)
-    else if (id) await jobStarted($, id, text(input.description) || 'Moniteur', owner)
+    else if (id) await jobStarted($, id, text(input.description) || say('Monitor', 'Moniteur'), owner)
   } else if (tool === 'Workflow') {
     const id = text(output.taskId)
     if (id) await jobStarted($, id, text(output.workflowName) || 'Workflow', owner)
@@ -1153,7 +1221,7 @@ const TICK_MS = 1_000
 const seenDone = new Set<string>()
 let primed = false
 
-const jobAlert = (label: string, ms: number) => `Terminé : ${shorten(label)} (${minutesText(ms)})`
+const jobAlert = (label: string, ms: number) => `${say('Done:', 'Terminé :')} ${shorten(label)} (${minutesText(ms)})`
 
 /** Each second, only while some item runs: the second the band shows running times at. */
 async function tickWork($: EngineInterface, given?: readonly AgentItem[], at?: number) {
@@ -1234,7 +1302,7 @@ async function clearFinished($: EngineInterface) {
   if (agentsDone(agents)) leave($, 'agents')
 }
 
-/** A row whose work is all done is gone 15 s later, its fade included, as the Chargés line. */
+/** A row whose work is all done is gone 15 s later, its fade included, as the In use line. */
 const DONE_LINGER_MS = 15_000 - FADE_STEPS * FADE_STEP_MS
 const lingerTimer: Partial<Record<'tasks' | 'agents', Timer>> = {}
 
@@ -1259,13 +1327,14 @@ function lingerIfDone($: EngineInterface, key: 'tasks' | 'agents', isDone: boole
 
 const RECENT_MS = 15_000
 
-const KIND_LABEL: Record<Recent['kind'], string> = {
-  skill: 'Skill',
-  agent: 'Agent',
-  connector: 'Connecteur',
-  tool: 'Outil chargé',
-  error: '✖ Erreur',
-}
+const kindName = (kind: Recent['kind']) =>
+  ({
+    skill: 'Skill',
+    agent: 'Agent',
+    connector: say('Connector', 'Connecteur'),
+    tool: say('Tool loaded', 'Outil chargé'),
+    error: say('✖ Error', '✖ Erreur'),
+  })[kind]
 
 type Found = Omit<Recent, 'at'>
 
@@ -1306,9 +1375,9 @@ function loadedFound(matches: readonly string[]): Found[] {
     groups.set(key, group)
   }
   return [...groups].map(([key, { names, mcp }]): Found => {
-    const server = mcp ? (mcp.server ?? 'connecteur') : undefined
+    const server = mcp ? (mcp.server ?? say('connector', 'connecteur')) : undefined
     if (names.length === 1) return { key: `tool:${key}`, kind: 'tool', name: names[0]!, detail: server, plugin: mcp?.plugin }
-    return { key: `tool:${key}`, kind: 'tool', name: server ?? key, detail: `${names.length} outils`, plugin: mcp?.plugin }
+    return { key: `tool:${key}`, kind: 'tool', name: server ?? key, detail: `${names.length} ${say('tools', 'outils')}`, plugin: mcp?.plugin }
   })
 }
 
@@ -1410,11 +1479,11 @@ async function pruneRecent($: EngineInterface) {
 /** Bash; a connector's tool as `beeper · search`. */
 function toolLabel(tool: string) {
   const mcp = mcpName(tool)
-  if (mcp) return `${mcp.server ?? 'connecteur'} · ${mcp.tool}`
+  if (mcp) return `${mcp.server ?? say('connector', 'connecteur')} · ${mcp.tool}`
   return tool.startsWith('mcp__') ? tool.replace(/^mcp__[^_]+__/, '') : tool
 }
 
-/** A tool that answered with an error: shown for 15 s, as the Chargés line's items are. */
+/** A tool that answered with an error: shown for 15 s, as the In use line's items are. */
 function errorFound(tool: string, text: string | undefined): Found {
   const message = text ? shorten(oneLine(text.replace(/<\/?[a-z_]+>/gi, ' '))) : undefined
   return { key: `error:${tool}`, kind: 'error', name: toolLabel(tool), detail: message || undefined }
@@ -1577,7 +1646,7 @@ function turnText(turn: TurnInfo): { time: string; rest: string; isRunning: bool
   const parts = [
     ...(last.input > 0 || last.output > 0 ? [`${kilo(last.input)}→${kilo(last.output)}`] : []),
     ...(last.cache !== undefined ? [`cache ${last.cache}%`] : []),
-    ...(last.isAborted ? ['interrompu'] : []),
+    ...(last.isAborted ? [say('interrupted', 'interrompu')] : []),
   ]
   return { time: duration(last.durationMs), rest: parts.map(part => ` · ${part}`).join(''), isRunning: false }
 }
@@ -1767,7 +1836,7 @@ type MeterLine = { key: string; mark: string; label: string; state: 'done' | 'ac
 const STEP_MARK = { completed: '✓', in_progress: '▸', pending: '○' } as const
 const STEP_STATE = { completed: 'done', in_progress: 'active', pending: 'pending' } as const
 
-/** Tâches and Arrière-plan. Full labels list every running job; short ones name the first, cut. */
+/** Tasks and Background. Full labels list every running job; short ones name the first, cut. */
 function meters(tasks: TaskItem[], agents: AgentItem[], fullLabels: boolean): Meter[] {
   const list: Meter[] = []
   if (tasks.length > 0) {
@@ -1775,7 +1844,7 @@ function meters(tasks: TaskItem[], agents: AgentItem[], fullLabels: boolean): Me
     const active = tasks.find(task => task.status === 'in_progress')
     list.push({
       key: 'tasks',
-      title: 'Tâches',
+      title: say('Tasks', 'Tâches'),
       done,
       total: tasks.length,
       percent: ratio(done, tasks.length),
@@ -1791,7 +1860,7 @@ function meters(tasks: TaskItem[], agents: AgentItem[], fullLabels: boolean): Me
     const done = agents.length - live.length
     list.push({
       key: 'agents',
-      title: 'Arrière-plan',
+      title: say('Background', 'Arrière-plan'),
       done,
       total: agents.length,
       percent: ratio(done, agents.length),
@@ -1813,16 +1882,16 @@ type Chip = { key: string; label: string; color: string } & Limit
  * it starts over, and where the pace kept since the window began leads.
  */
 function limitDetail(chip: Chip): { text: string; warn?: boolean }[] {
-  const parts: { text: string; warn?: boolean }[] = [{ text: `${Math.round(chip.percent)} % utilisé` }]
-  if (chip.pace !== undefined) parts.push({ text: `temps écoulé ${Math.round(chip.percent + chip.pace)} %` })
+  const parts: { text: string; warn?: boolean }[] = [{ text: `${percentText(chip.percent)} ${say('used', 'utilisé')}` }]
+  if (chip.pace !== undefined) parts.push({ text: `${say('time elapsed', 'temps écoulé')} ${percentText(chip.percent + chip.pace)}` })
   if (chip.resetsAt !== undefined && chip.resetsInMs !== undefined) {
-    parts.push({ text: `remise à zéro ${clockText(chip.resetsAt, chip.resetsAt - chip.resetsInMs)}, dans ${minutesText(chip.resetsInMs)}` })
+    parts.push({ text: `${say('resets', 'remise à zéro')} ${clockText(chip.resetsAt, chip.resetsAt - chip.resetsInMs)}, ${say('in', 'dans')} ${minutesText(chip.resetsInMs)}` })
   }
   if (chip.percent >= 100) return parts
   if (chip.forecastMs !== undefined) {
-    parts.push({ text: `au rythme actuel, 100 % dans ${minutesText(chip.forecastMs)}, avant la remise à zéro`, warn: true })
+    parts.push({ text: `${say('at this pace,', 'au rythme actuel,')} ${percentText(100)} ${say('in', 'dans')} ${minutesText(chip.forecastMs)}${say(', before the reset', ', avant la remise à zéro')}`, warn: true })
   } else if (chip.projected !== undefined) {
-    parts.push({ text: `au rythme actuel, ${Math.round(chip.projected)} % à la remise à zéro : ça tient` })
+    parts.push({ text: `${say('at this pace,', 'au rythme actuel,')} ${percentText(chip.projected)} ${say('at the reset: on track', 'à la remise à zéro : ça tient')}` })
   }
   return parts
 }
@@ -1839,9 +1908,6 @@ const NOTICE_MS = 20_000
 const NOTICE_FADE_MS = 600
 const NOTICE_MAX = 4
 let noticeCount = 0
-
-const toneOf = (text: string): Notice['tone'] =>
-  /au rythme actuel/.test(text) ? 'forecast' : /remise à zéro$/.test(text) ? 'info' : 'alert'
 
 async function notice($: EngineInterface, text: string, tone: Notice['tone']) {
   const id = `notice-${++noticeCount}-${await $.clock.now()}`
@@ -1990,9 +2056,9 @@ async function playWaitSound($: EngineInterface) {
 /** The ⚙ panel's last button: one notification of each kind, a few seconds apart. */
 function testNotifications($: EngineInterface, o: Options) {
   const samples: [string, Notice['tone']][] = [
-    [`${o.fiveHourLabel} : 82 % utilisé, remise à zéro dans 1h`, 'alert'],
-    [forecastAlert(o.weekLabel, { percent: 48, forecastMs: 2 * 24 * HOUR, resetsInMs: 3 * 24 * HOUR }), 'forecast'],
-    [jobAlert('Lancer les tests', 12 * 60_000), 'done'],
+    [usedAlert(o.fiveHourLabel, 82, HOUR), 'alert'],
+    [forecastAlert(weekName(o), { percent: 48, forecastMs: 2 * 24 * HOUR, resetsInMs: 3 * 24 * HOUR }), 'forecast'],
+    [jobAlert(say('Run the tests', 'Lancer les tests'), 12 * 60_000), 'done'],
   ]
   void playWaitSound($).catch(() => undefined)
   samples.forEach(([text, tone], i) => {
@@ -2007,6 +2073,7 @@ function testNotifications($: EngineInterface, o: Options) {
 export const register: Register = (on, rawOptions) => {
   const configured = readOptions(rawOptions)
   configuredOptions = configured
+  speak(configured.language)
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
@@ -2031,7 +2098,7 @@ export const register: Register = (on, rawOptions) => {
     void watchWork($).catch(() => undefined)
     void pruneRecent($)
     await $.command
-      .register({ name: 'hud', description: 'Better HUD : masque ou affiche le bandeau, ou une de ses options', argumentHint: '[on|off|list|<option> on|off]', immediate: true })
+      .register({ name: 'hud', description: say('Better HUD: hide or show the band, or one of its options', 'Better HUD : masque ou affiche le bandeau, ou une de ses options'), argumentHint: '[on|off|list|<option> on|off]', immediate: true })
       .catch(() => undefined)
     return result
   })
@@ -2188,6 +2255,7 @@ export const register: Register = (on, rawOptions) => {
     if (e.props.hasSurvey) return next(e)
     const [hidden, config, overrides] = await Promise.all([read($, hiddenAtom), read($, configAtom), read($, overridesAtom)])
     const o = mergeOptions(config, overrides)
+    speak(o.language)
     C = o.style === 'neon' ? NEON : STANDARD
     useTheme = o.themeColors
     // A read redraws the band at each change: the two values that change every second are read
@@ -2237,10 +2305,10 @@ export const register: Register = (on, rawOptions) => {
       chips.push({ key: 'five-hour', label: o.fiveHourLabel, color: usageColor(usage.session.percent), ...usage.session })
     }
     if (usage && o.showWeek && usage.week) {
-      chips.push({ key: 'week', label: o.weekLabel, color: usageColor(usage.week.percent), ...usage.week })
+      chips.push({ key: 'week', label: weekName(o), color: usageColor(usage.week.percent), ...usage.week })
     }
     if (usage && o.showSpend && usage.spend) {
-      chips.push({ key: 'spend', label: 'Plafond', color: usageColor(usage.spend.percent), ...usage.spend })
+      chips.push({ key: 'spend', label: say('Spend cap', 'Plafond'), color: usageColor(usage.spend.percent), ...usage.spend })
     }
     const session = usage && o.showSession ? usage : undefined
     const context = session?.context
@@ -2284,7 +2352,7 @@ export const register: Register = (on, rawOptions) => {
         text: [
           sessionTitle,
           money(session.cost),
-          daily !== undefined ? `jour ${money(daily)}` : '',
+          daily !== undefined ? `${say('today', 'jour')} ${money(daily)}` : '',
           isTerminal && context ? contextText(context) : '',
         ]
           .filter(Boolean)
@@ -2298,13 +2366,13 @@ export const register: Register = (on, rawOptions) => {
     // Three zones, a thin line between them: money and context, the limits, the turn.
     const zoneCount = [session !== undefined, chips.length > 0, modelLine !== undefined || timer !== undefined].filter(Boolean).length
     for (let i = 1; i < zoneCount; i++) pieces.push({ text: '│', parts: 1, bars: 0 })
-    // Tâches and Arrière-plan share one label width and one bar length, so their bars start and
+    // Tasks and Background share one label width and one bar length, so their bars start and
     // end at the same place. Sized for the widest of the meters shown.
     const titleWidth = Math.max(0, ...progress.map(meter => meter.title.length))
     const meterPiece = (meter: Meter, withDetail = false): Piece[] => {
       const stops = (meter.items?.length ?? 0) * 2
       const tail = withDetail
-        ? `${meter.running > 0 ? ` ⟳ ${meter.running} en cours` : ''}${meter.detail ? ` · ${meter.detail}` : ''}${' '.repeat(stops)}`
+        ? `${meter.running > 0 ? ` ⟳ ${meter.running} ${say('running', 'en cours')}` : ''}${meter.detail ? ` · ${meter.detail}` : ''}${' '.repeat(stops)}`
         : ''
       const text = `${meter.title.padEnd(titleWidth)} ${meter.percent}% ${meter.done}/${meter.total}${tail}`
       return [{ text, parts: 4, bars: 1 }]
@@ -2328,17 +2396,17 @@ export const register: Register = (on, rawOptions) => {
     // its own and each option in a column as wide as that column's longest, so the rows line up.
     // A desktop column unit is wider than a letter, and a button pads its label: a column there is
     // 0.82 unit per letter and 2.5 for the padding, so five columns fit a common window. The last
-    // row, Général, holds the panel's actions: Par défaut and Tester les notifications.
+    // row, General, holds the panel's actions: Defaults and Test notifications.
     // The Style button, a choice and not a switch, ends in ▾. On the terminal ✓ and · mark on and off; on the desktop an option on is a filled button,
-    // one off a dim one. An option with no effect just now (5h and Semaine both hidden, for
-    // Barres) shows dim with a ◌, and stays pressable. The desktop's Buttons stand taller than a
+    // one off a dim one. An option with no effect just now (5h and Week both hidden, for
+    // Bars) shows dim with a ◌, and stays pressable. The desktop's Buttons stand taller than a
     // line: its rows keep a gap so they do not overlap.
-    const panelGroups = GROUPS.filter(group => group !== 'Avancé').map(group => ({
+    const panelGroups = GROUPS.filter(group => group !== 'Advanced').map(group => ({
       group,
       options: OPTIONS.filter(option => option.group === group),
     }))
     const optionText = (option: Option) =>
-      isSwitch(option) ? option.label : `${option.label} : ${STYLE_LABEL[o.style]} ▾`
+      isSwitch(option) ? optionName(option) : `${choiceText(option, o)} ▾`
     const optionLabel = (option: Option) => {
       const text = optionText(option)
       if (!isSwitch(option)) return text
@@ -2357,7 +2425,7 @@ export const register: Register = (on, rawOptions) => {
       <Box key="settings" flexDirection="column" rowGap={isTerminal ? 0 : 1}>
         {panelGroups.map(({ group, options }) => (
           <Box key={`group-${group}`} flexDirection="row" columnGap={1} alignItems="center">
-            {groupTitle(group)}
+            {groupTitle(groupName(group))}
             <Box key="options" flexDirection="row" gap={1} flexWrap="wrap" flexShrink={1}>
               {options.map((option, column) => (
                 <Box key={`cell-${option.key}`} minWidth={cellWidth(column)} flexDirection="column" alignItems="stretch">
@@ -2370,21 +2438,25 @@ export const register: Register = (on, rawOptions) => {
                       onPress={() => setOptions($, { [option.key]: !o[option.key] })}
                     />
                   ) : (
-                    <Button key="style" label={optionLabel(option)} onPress={() => setOptions($, { style: nextStyle(o.style) })} />
+                    <Button
+                      key={option.key}
+                      label={optionLabel(option)}
+                      onPress={() => setOptions($, option.key === 'language' ? { language: nextOf(LANGUAGES, o.language) } : { style: nextOf(STYLES, o.style) })}
+                    />
                   )}
                 </Box>
               ))}
             </Box>
           </Box>
         ))}
-        <Box key="group-Général" flexDirection="row" columnGap={1} alignItems="center">
-          {groupTitle('Général')}
+        <Box key="group-General" flexDirection="row" columnGap={1} alignItems="center">
+          {groupTitle(say('General', 'Général'))}
           <Box key="options" flexDirection="row" gap={1} flexWrap="wrap" flexShrink={1}>
             <Box key="cell-reset" minWidth={cellWidth(0)} flexDirection="column" alignItems="stretch">
-              <Button key="reset-options" label="Par défaut" onPress={() => resetOptions($)} />
+              <Button key="reset-options" label={say('Defaults', 'Par défaut')} onPress={() => resetOptions($)} />
             </Box>
             <Box key="cell-test" flexDirection="column" alignItems="stretch">
-              <Button key="test-notifications" label="Tester les notifications" onPress={() => testNotifications($, o)} />
+              <Button key="test-notifications" label={say('Test notifications', 'Tester les notifications')} onPress={() => testNotifications($, o)} />
             </Box>
           </Box>
         </Box>
@@ -2412,17 +2484,17 @@ export const register: Register = (on, rawOptions) => {
     const askLine = ask && (
       <Text key="waiting" wrap="wrap">
         <Text bold={askFade === 0} color={tone(askFade, ink(C.warn))} dimColor={faint(askFade)}>
-          ⚠ Permission demandée
+          ⚠ {say('Permission requested', 'Permission demandée')}
         </Text>
         <Text dimColor> · </Text>
         <Text bold={askFade === 0} color={tone(askFade)} dimColor={faint(askFade)}>
           {ask.tool}
         </Text>
-        <Text dimColor> · réponds si la fenêtre est encore ouverte</Text>
+        <Text dimColor> · {say('answer if its dialog is still open', 'réponds si la fenêtre est encore ouverte')}</Text>
       </Text>
     )
 
-    // The Chargés line: one pill per item, its color by kind (skill, agent, connector, tool,
+    // The In use line: one pill per item, its color by kind (skill, agent, connector, tool,
     // error). Each fades in and out on its own; the ⚡ goes with the last one, and shows only
     // beside what was loaded.
     const lastFade = Math.min(...recent.map(item => item.fade ?? 0))
@@ -2439,7 +2511,7 @@ export const register: Register = (on, rawOptions) => {
       return [
         <Text key="kind" color={tone(fade, ink(kindColor(item.kind)))} dimColor={faint(fade)}>
           {lead}
-          {KIND_LABEL[item.kind]}{' '}
+          {kindName(item.kind)}{' '}
         </Text>,
         <Text key="name" bold={fade === 0} color={tone(fade)} dimColor={faint(fade)}>
           {item.name}
@@ -2472,7 +2544,7 @@ export const register: Register = (on, rawOptions) => {
     const detailLine =
       contextOpen && context ? (
         <Text key="detail" wrap="wrap">
-          <Text dimColor>Contexte</Text>
+          <Text dimColor>{say('Context', 'Contexte')}</Text>
           {detailRows ? (
             detailRows.used.map((row, i) => (
               <Text key={`row-${i}`}>
@@ -2481,7 +2553,7 @@ export const register: Register = (on, rawOptions) => {
               </Text>
             ))
           ) : (
-            <Text dimColor> en cours de lecture…</Text>
+            <Text dimColor> {say('reading…', 'en cours de lecture…')}</Text>
           )}
           {detailRows?.rest.map((row, i) => (
             <Text key={`rest-${i}`} dimColor>
@@ -2489,7 +2561,7 @@ export const register: Register = (on, rawOptions) => {
               {row}
             </Text>
           ))}
-          {context.percent >= 70 && <Text color={ink(C.warn)}> · /compact conseillé</Text>}
+          {context.percent >= 70 && <Text color={ink(C.warn)}> · {say('consider /compact', '/compact conseillé')}</Text>}
         </Text>
       ) : undefined
 
@@ -2513,7 +2585,7 @@ export const register: Register = (on, rawOptions) => {
       </Text>
     )
 
-    /** The running items of Arrière-plan: a press on a subagent opens it, ■ stops any of them. */
+    /** The running items of Background: a press on a subagent opens it, ■ stops any of them. */
     const itemControls = (meter: Meter) =>
       (meter.items ?? []).flatMap(item => [
         <Text key={`sep-${item.id}`} dimColor>
@@ -2606,7 +2678,7 @@ export const register: Register = (on, rawOptions) => {
                   </Text>
                 )}
                 <Text bold>{money(session.cost)}</Text>
-                {daily !== undefined && <Text dimColor> · jour {money(daily)}</Text>}
+                {daily !== undefined && <Text dimColor> · {say('today', 'jour')} {money(daily)}</Text>}
               </Text>
             </Box>,
           ]
@@ -2673,7 +2745,7 @@ export const register: Register = (on, rawOptions) => {
                       {' '}
                       {meter.done}/{meter.total}
                     </Text>
-                    {meter.running > 0 && <Text color={ink(C.warn)}> ⟳ {meter.running} en cours</Text>}
+                    {meter.running > 0 && <Text color={ink(C.warn)}> ⟳ {meter.running} {say('running', 'en cours')}</Text>}
                     {meter.detail && !meter.items?.length && (
                       <Text dimColor color={tone(meter.fade)}>
                         {' '}
@@ -2698,7 +2770,7 @@ export const register: Register = (on, rawOptions) => {
             <Text key="limit-curve" color={ink(openChip.color)}>
               {'   '}
               {sparkCells(fullCurve, curveEnd)}
-              <Text dimColor> les 5 dernières heures</Text>
+              <Text dimColor> {say('the last 5 hours', 'les 5 dernières heures')}</Text>
             </Text>
           )}
           {settings}
@@ -2707,7 +2779,7 @@ export const register: Register = (on, rawOptions) => {
     }
 
     const { Svg } = $.ui.resolve(e)
-    // The style's frame: dim (Standard), none (Minimal), or in the palette's accent (Néon).
+    // The style's frame: dim (Standard), none (Minimal), or in the palette's accent (Neon).
     const frame = isMinimal
       ? { paddingX: 1 }
       : o.style === 'neon'
@@ -2730,13 +2802,13 @@ export const register: Register = (on, rawOptions) => {
             {context && (
               <Svg
                 source={pillImage(context, pill, session.compactAt)}
-                alt={`Contexte ${contextText(context)}`}
+                alt={`${say('Context', 'Contexte')} ${contextText(context)}`}
                 width={pill}
                 height={PILL_HEIGHT}
               />
             )}
             <Text bold>{money(session.cost)}</Text>
-            {daily !== undefined && <Text dimColor>jour {money(daily)}</Text>}
+            {daily !== undefined && <Text dimColor>{say('today', 'jour')} {money(daily)}</Text>}
           </Box>,
         ]
       : []
@@ -2763,7 +2835,7 @@ export const register: Register = (on, rawOptions) => {
           {curve && chip.key === 'five-hour' && (
             <Svg
               source={sparkImage(curve, chip.color, now)}
-              alt={`${chip.label} sur 5 heures`}
+              alt={`${chip.label} ${say('over 5 hours', 'sur 5 heures')}`}
               width={SPARK_WIDTH}
               height={SPARK_HEIGHT}
             />
@@ -2852,7 +2924,7 @@ export const register: Register = (on, rawOptions) => {
                 <Text dimColor color={tone(meter.fade)}>
                   {meter.done}/{meter.total}
                 </Text>
-                {meter.running > 0 && <Text color={ink(C.warn)}>⟳ {meter.running} en cours</Text>}
+                {meter.running > 0 && <Text color={ink(C.warn)}>⟳ {meter.running} {say('running', 'en cours')}</Text>}
                 {meter.detail && !meter.items?.length && (
                   <Text dimColor color={tone(meter.fade)} wrap="wrap">
                     · {meter.detail}
@@ -2881,11 +2953,11 @@ export const register: Register = (on, rawOptions) => {
               <Box key="limit-curve" flexDirection="row" alignItems="flex-end" gap={1}>
                 <Svg
                   source={sparkImage(fullCurve, openChip.color, curveEnd, DETAIL_SPARK_WIDTH, DETAIL_SPARK_HEIGHT)}
-                  alt={`${openChip.label} sur les 5 dernières heures`}
+                  alt={`${openChip.label} ${say('over the last 5 hours', 'sur les 5 dernières heures')}`}
                   width={DETAIL_SPARK_WIDTH}
                   height={DETAIL_SPARK_HEIGHT}
                 />
-                <Text dimColor>les 5 dernières heures</Text>
+                <Text dimColor>{say('the last 5 hours', 'les 5 dernières heures')}</Text>
               </Box>
             )}
           </Box>

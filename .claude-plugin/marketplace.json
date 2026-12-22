@@ -1,6 +1,6 @@
 {
   "name": "better-hud",
   "owner": { "name": "Fargus" },
-  "description": "Better HUD, a Claude Code mod: usage limits, pace and task progress above the prompt.",
+  "description": "Better HUD, a Claude Code mod: usage limits with a forecast, tasks and background work above the prompt, in English and French.",
   "plugins": [{ "name": "better-hud", "source": "./" }]
 }

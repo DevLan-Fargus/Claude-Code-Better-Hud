@@ -2,8 +2,8 @@ import { expect, mock, test as base } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
 // These tests were written when every detail showed: they run with those options unless they
-// name their own. The defaults of today have a test of their own, at the end.
-const BEFORE = { showPace: true, showSparkline: true, showSession: true, showDaily: true, showModel: true, showTurn: true, themeColors: false }
+// name their own. They read the band in French; the English tests are at the end. The defaults of today have a test of their own, at the end.
+const BEFORE = { showPace: true, showSparkline: true, showSession: true, showDaily: true, showModel: true, showTurn: true, themeColors: false, language: 'fr' }
 const test = ((name: string, first: unknown, body?: unknown) =>
   body === undefined
     ? base(name, { options: BEFORE } as never, first as never)
@@ -1230,7 +1230,7 @@ test('the ⚙ panel ends with Par défaut and a test of the notifications', asyn
   expect((await $.command.run({ command: 'hud', args: 'list' } as never)).text).toMatch(/· Rythme ·/)
 })
 
-base('by default: Rythme, Courbe and the Session row are off, the theme colors on', async ($, on) => {
+base('by default: Rythme, Courbe and the Session row are off, the theme colors on', { options: { language: 'fr' } } as never, async ($, on) => {
   await quietBand($, on)
   const list = (await $.command.run({ command: 'hud', args: 'list' } as never)).text
   expect(list).toMatch(/· Rythme/)
@@ -1483,4 +1483,86 @@ test('a /config change also drops the ⚙ choice kept in the store', async ($, o
   on('config.set', ($, e) => ({ value: (e as { value: unknown }).value }) as never)
   await $.config.set({ key: 'better-hud.showBars', value: true, provider: { plugin: 'better-hud', tier: 'user' } } as never)
   expect(store.overrides).toEqual({ showWeek: false })
+})
+
+// ── In English ──
+
+const ENGLISH = { options: { language: 'en', showSession: true } } as never
+const hud = async ($: Parameters<TestBody>[0], args: string) =>
+  String((await $.command.run({ command: 'hud', args } as never)).text)
+
+/** Words only the French band says. */
+const FRENCH = /[àâçéèêëîïôùû]|\b(Semaine|Limites|Barres|Plafond|dans|jour|libre|masqué|affiché|réglage)\b/i
+
+base('in English, the band, its panel and /hud hold no French', ENGLISH, async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: { ...USAGE, rateLimits: [
+    { kind: 'five_hour', percentUsed: 40, resetsAt: new Date(NOW + 3 * 3_600_000).toISOString() },
+    { kind: 'seven_day', percentUsed: 6, resetsAt: new Date(NOW + 5 * 24 * 3_600_000).toISOString() },
+  ] } }) as never)
+  await measure($)
+  await clock.advance(1_000)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await mountOn($, surface)
+    await ui.press({ key: 'gear' })
+    const labels = (await ui.findAll({ type: 'Button' })).map(found => String(found.props.label))
+    const texts = (await ui.findAll({ type: 'Text' })).map(found => String((found as { text?: string }).text))
+    expect([...labels, ...texts].filter(text => FRENCH.test(text))).toEqual([])
+    expect(labels.some(label => /Week/.test(label))).toBe(true)
+    expect(labels).toContain('Test notifications')
+    expect(texts).toContain('General')
+    expect(texts.some(text => /4d/.test(text))).toBe(true)
+    await ui.press({ key: 'gear' })
+    await ui.unmount()
+  }
+  expect(await hud($, 'list')).toMatch(/^Limits: ✓ 5h · ✓ Week · ✓ Spend cap · ✓ Alerts\nDetails: /)
+  for (const args of ['list', 'nothing', 'timer off', 'off', 'on', 'style neon']) {
+    expect(FRENCH.test(await hud($, args))).toBe(false)
+  }
+})
+
+base('in English, a limit past 80% and the test notifications read in English', ENGLISH, async ($, on) => {
+  const clock = await quietBand($, on)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '' } }) as never)
+  on('audio.play', () => ({ value: undefined }) as never)
+  const log = noticeLog($)
+  let five = 70
+  on('session.usage', () => ({ value: limitsAt(five) }) as never)
+  await measure($)
+  await clock.advance(1_000)
+  await log()
+  five = 85
+  await measure($)
+  await clock.advance(1_000)
+  const texts = await log()
+  expect(texts.some(text => /^5h: 85% used, resets in \dh$/.test(text))).toBe(true)
+
+  const ui = await mountOn($, 'terminal')
+  await ui.press({ key: 'gear' })
+  await ui.press({ key: 'test-notifications' })
+  await ui.unmount()
+  await clock.advance(6_000)
+  const all = await log()
+  expect(all).toContain('(test) Week: at this pace, 100% in 2d, before the reset (in 3d)')
+  expect(all).toContain('(test) Done: Run the tests (12m)')
+  expect(all.filter(text => FRENCH.test(text))).toEqual([])
+})
+
+base('the language changes at once, by /hud or the panel, and names in both languages still work', ENGLISH, async ($, on) => {
+  const clock = await quietBand($, on)
+  on('session.usage', () => ({ value: USAGE }) as never)
+  await measure($)
+  await clock.advance(1_000)
+  expect(await hud($, 'semaine off')).toBe('Week: hidden')
+  expect(await hud($, 'language fr')).toBe('Langue : Français')
+  expect(await hud($, 'week on')).toBe('Semaine : affiché')
+  expect(await hud($, 'langue xx')).toMatch(/^Langue inconnue/)
+  expect(await hud($, 'langue en')).toBe('Language: English')
+  const ui = await mountOn($, 'desktop')
+  await ui.press({ key: 'gear' })
+  expect((await ui.find({ type: 'Button', key: 'language' }))?.props.label).toBe('Language: English ▾')
+  await ui.press({ key: 'language' })
+  expect((await ui.find({ type: 'Button', key: 'language' }))?.props.label).toBe('Langue : Français ▾')
+  await ui.press({ key: 'gear' })
+  await ui.unmount()
 })

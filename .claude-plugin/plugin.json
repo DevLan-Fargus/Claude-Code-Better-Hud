@@ -1,7 +1,7 @@
 {
   "name": "better-hud",
-  "version": "1.7.1",
-  "description": "Better HUD: band above the prompt with session cost, 5-hour and weekly limits (pace, reset time) the model, today's cost, the context by category, the progress of tasks and background work, errors and waiting permissions, and /hud.",
+  "version": "1.8.0",
+  "description": "Better HUD: a band above the prompt with your 5-hour and weekly limits (bars, forecast, reset time), tasks and background work, cost, context, notifications and a sound when Claude waits for you. In English and French.",
   "author": {
     "name": "Fargus"
   },
@@ -10,116 +10,116 @@
   "userConfig": {
     "showFiveHour": {
       "type": "boolean",
-      "title": "Limites · 5h",
-      "description": "La limite sur 5 heures.",
+      "title": "Limits · 5h",
+      "description": "The 5-hour limit.",
       "default": true
     },
     "showWeek": {
       "type": "boolean",
-      "title": "Limites · Semaine",
-      "description": "La limite hebdomadaire (tous modèles).",
+      "title": "Limits · Week",
+      "description": "The weekly limit (all models).",
       "default": true
     },
     "showSpend": {
       "type": "boolean",
-      "title": "Limites · Plafond",
-      "description": "La part déjà utilisée du plafond de dépenses d'une passerelle, quand le compte en a un.",
+      "title": "Limits · Spend cap",
+      "description": "The share used of a gateway's spend cap, when the account has one.",
       "default": true
     },
     "limitAlerts": {
       "type": "boolean",
-      "title": "Limites · Alertes",
-      "description": "Une notification quand la limite 5h, la limite hebdomadaire ou le plafond passe 80 % et 90 %, quand elle repart à zéro, et quand la prévision annonce 100 % avant la remise à zéro.",
+      "title": "Limits · Alerts",
+      "description": "A notification when the 5-hour limit, the weekly limit or the spend cap passes 80% and 90%, when it resets, and when the forecast says 100% before the reset.",
       "default": true
     },
     "showBars": {
       "type": "boolean",
-      "title": "Détails · Barres",
-      "description": "Une barre de progression dans les puces 5h et Semaine.",
+      "title": "Details · Bars",
+      "description": "A progress bar in each limit chip.",
       "default": true
     },
     "showPace": {
       "type": "boolean",
-      "title": "Détails · Rythme",
-      "description": "Le rythme +/- en points entiers : positif, vous consommez moins vite que le temps ne passe.",
+      "title": "Details · Pace",
+      "description": "The pace, + or -, in whole points: positive, you spend slower than time passes.",
       "default": false
     },
     "showReset": {
       "type": "boolean",
-      "title": "Détails · Remise à zéro",
-      "description": "L'heure à laquelle chaque limite repart à zéro.",
+      "title": "Details · Reset",
+      "description": "The time left before each limit resets.",
       "default": true
     },
     "showSparkline": {
       "type": "boolean",
-      "title": "Détails · Courbe",
-      "description": "Une petite courbe de la limite 5h sur les 5 dernières heures, à côté de sa puce.",
+      "title": "Details · Curve",
+      "description": "A small curve of the 5-hour limit over the last 5 hours, beside its chip.",
       "default": false
     },
     "showForecast": {
       "type": "boolean",
-      "description": "Au rythme tenu depuis le début de la période : ⚠ et le temps restant quand la limite atteindra 100 % avant sa remise à zéro, et une notification la première fois.",
-      "title": "Détails · Prévision",
+      "title": "Details · Forecast",
+      "description": "At the pace kept since the period began: ⚠ and the time left when a limit will reach 100% before its reset, and a notification the first time.",
       "default": true
     },
     "showSession": {
       "type": "boolean",
-      "title": "Session · Coût",
-      "description": "Le coût de la session et le contexte.",
+      "title": "Session · Cost",
+      "description": "The session's cost and its context window.",
       "default": false
     },
     "showDaily": {
       "type": "boolean",
-      "title": "Session · Jour",
-      "description": "À côté du coût de la session, ce qu'ont coûté toutes les sessions du jour.",
+      "title": "Session · Today",
+      "description": "Beside the session's cost, what all of today's sessions have cost.",
       "default": false
     },
     "showModel": {
       "type": "boolean",
-      "title": "Session · Modèle",
-      "description": "Le modèle et l'effort de la conversation principale.",
+      "title": "Session · Model",
+      "description": "The main conversation's model and effort.",
       "default": false
     },
     "showTurn": {
       "type": "boolean",
-      "title": "Session · Chrono",
-      "description": "La durée du tour en cours, puis la durée, les jetons et la part de cache du dernier tour.",
+      "title": "Session · Timer",
+      "description": "The running turn's time, then the last turn's time, tokens and cache share.",
       "default": false
     },
     "showProgress": {
       "type": "boolean",
-      "title": "Activité · Tâches",
-      "description": "L'avancement de la liste de tâches et du travail en arrière-plan.",
+      "title": "Activity · Tasks",
+      "description": "The progress of the task list and of background work.",
       "default": true
     },
     "fullLabels": {
       "type": "boolean",
-      "title": "Activité · Texte entier",
-      "description": "Les tâches et le travail en arrière-plan en entier, un par ligne ; désactivé, coupés court.",
+      "title": "Activity · Full text",
+      "description": "Tasks and background work in full, one per line; off, cut short.",
       "default": true
     },
     "showLoaded": {
       "type": "boolean",
-      "title": "Activité · Chargés",
-      "description": "Pendant 15 secondes, la skill, l'agent de plugin ou le connecteur utilisé, ou les outils chargés.",
+      "title": "Activity · In use",
+      "description": "For 15 seconds, the skill, plugin agent or connector just used, or the tools just loaded.",
       "default": true
     },
     "showIssues": {
       "type": "boolean",
-      "title": "Activité · Erreurs",
-      "description": "Un outil en échec, pendant 15 secondes, et une demande d'autorisation en attente.",
+      "title": "Activity · Errors",
+      "description": "A failed tool, for 15 seconds, and a permission request waiting.",
       "default": true
     },
     "jobAlerts": {
       "type": "boolean",
-      "description": "Une notification quand un travail en arrière-plan d’une minute ou plus se termine.",
-      "title": "Activité · Fin des travaux",
+      "title": "Activity · Job done",
+      "description": "A notification when background work of a minute or more ends.",
       "default": true
     },
     "style": {
       "type": "string",
-      "title": "Apparence · Style",
-      "description": "standard (puces encadrées), minimal (texte seul) ou neon (couleurs vives).",
+      "title": "Appearance · Style",
+      "description": "standard (framed chips), minimal (text alone) or neon (vivid colors).",
       "options": [
         "standard",
         "minimal",
@@ -129,39 +129,60 @@
     },
     "themeColors": {
       "type": "boolean",
-      "title": "Apparence · Couleurs du thème",
-      "description": "Le texte du bandeau dans les couleurs du thème plutôt que dans sa propre palette.",
+      "title": "Appearance · Theme colors",
+      "description": "The band's text in the theme's colors rather than its own palette.",
       "default": true
     },
     "waitSound": {
       "type": "boolean",
-      "title": "Apparence · Son d’attente",
-      "description": "Un son de sonar quand Claude attend votre réponse pour continuer : une autorisation, une question, un plan à approuver, un connecteur qui demande des informations.",
+      "title": "Appearance · Waiting sound",
+      "description": "A sonar ping when Claude waits for your answer to go on: a permission, a question, a plan to approve, a connector asking for details.",
       "default": true
+    },
+    "language": {
+      "type": "string",
+      "title": "Appearance · Language",
+      "description": "The band's language: en, fr, or auto (French on a French system, English anywhere else).",
+      "options": [
+        "auto",
+        "en",
+        "fr"
+      ],
+      "default": "auto"
     },
     "sessionLabel": {
       "type": "string",
-      "title": "Avancé · Libellé du coût",
-      "description": "Le libellé de la puce du coût.",
+      "title": "Advanced · Cost label",
+      "description": "The label of the cost chip.",
       "default": "S"
     },
     "fiveHourLabel": {
       "type": "string",
-      "title": "Avancé · Libellé 5h",
-      "description": "Le libellé de la puce 5h.",
+      "title": "Advanced · 5h label",
+      "description": "The label of the 5-hour chip.",
       "default": "5h"
     },
     "weekLabel": {
       "type": "string",
-      "title": "Avancé · Libellé semaine",
-      "description": "Le libellé de la puce hebdomadaire.",
-      "default": "Semaine"
+      "title": "Advanced · Week label",
+      "description": "The label of the weekly chip; empty, \"Week\" or its translation.",
+      "default": ""
     },
     "refreshSeconds": {
       "type": "number",
-      "title": "Avancé · Actualisation (secondes)",
-      "description": "L'intervalle entre deux lectures de la consommation.",
+      "title": "Advanced · Refresh (seconds)",
+      "description": "The time between two readings of your usage.",
       "default": 30
     }
-  }
+  },
+  "homepage": "https://github.com/DevLan-Fargus/Claude-Code-Better-Hud",
+  "repository": "https://github.com/DevLan-Fargus/Claude-Code-Better-Hud",
+  "keywords": [
+    "claude-code",
+    "claude-code-mod",
+    "hud",
+    "usage-limits",
+    "rate-limits",
+    "statusline"
+  ]
 }
